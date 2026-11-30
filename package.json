@@ -26,6 +26,7 @@
     "build:errors": "pnpm -C scripts exec tsx build/errors.ts",
     "build:shards": "pnpm -C scripts exec tsx build/shards.ts",
     "build:node-sdk": "pnpm -C scripts exec tsx build/node-sdk.ts",
+    "build:heif-sdk": "pnpm -C scripts exec tsx build/heif-sdk.ts",
     "check:syntax": "pnpm -C scripts exec tsx build/check-syntax.ts",
     "missing-inputs": "pnpm -C scripts exec tsx build/missing-inputs.ts",
     "depfiles:prune": "pnpm -C scripts exec tsx build/prune-stale-depfiles.ts",

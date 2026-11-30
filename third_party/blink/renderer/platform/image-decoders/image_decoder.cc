@@ -34,6 +34,7 @@
 #include "base/numerics/safe_conversions.h"
 #include "base/trace_event/trace_event.h"
 #include "build/build_config.h"
+#include "build/shot_heif_buildflags.h"
 #include "skia/ext/cicp.h"
 #include "third_party/blink/public/common/buildflags.h"
 #include "third_party/blink/public/common/features.h"
@@ -51,6 +52,10 @@
 #include "ui/gfx/geometry/size.h"
 #include "ui/gfx/geometry/size_conversions.h"
 #include "ui/gfx/skia_span_util.h"
+
+#if BUILDFLAG(ENABLE_SHOT_HEIF)
+#include "third_party/blink/renderer/platform/image-decoders/heif/heif_image_decoder.h"
+#endif
 
 #if BUILDFLAG(ENABLE_JXL_DECODER)
 #include "third_party/blink/renderer/platform/image-decoders/jxl/jxl_image_decoder.h"
@@ -224,6 +229,17 @@ String SniffMimeTypeInternal(scoped_refptr<SegmentReader> reader,
   if (MatchesBMPSignature(contents)) {
     return "image/bmp";
   }
+#if BUILDFLAG(ENABLE_SHOT_HEIF)
+  switch (HeifImageDecoder::SniffFileType(fast_reader, data_size)) {
+    case HeifImageDecoder::FileType::kHeic:
+      return "image/heic";
+    case HeifImageDecoder::FileType::kHeif:
+      return "image/heif";
+    case HeifImageDecoder::FileType::kNoMatch:
+    case HeifImageDecoder::FileType::kIncomplete:
+      break;
+  }
+#endif
 #if BUILDFLAG(ENABLE_JXL_DECODER)
   if (base::FeatureList::IsEnabled(features::kJXLImageFormat) &&
       JXLImageDecoder::MatchesJXLSignature(fast_reader)) {
@@ -339,6 +355,12 @@ std::unique_ptr<ImageDecoder> ImageDecoder::CreateByMimeType(
     decoder =
         CreateBmpImageDecoder(alpha_option, high_bit_depth_decoding_option,
                               color_behavior, max_decoded_bytes);
+#if BUILDFLAG(ENABLE_SHOT_HEIF)
+  } else if (mime_type == "image/heic" || mime_type == "image/heif") {
+    decoder = std::make_unique<HeifImageDecoder>(
+        mime_type == "image/heic", alpha_option, color_behavior,
+        max_decoded_bytes);
+#endif
 #if BUILDFLAG(ENABLE_JXL_DECODER)
   } else if (mime_type == "image/jxl" &&
              base::FeatureList::IsEnabled(features::kJXLImageFormat)) {
@@ -376,6 +398,14 @@ bool ImageDecoder::HasSufficientDataToSniffMimeType(const SharedBuffer& data,
     return false;
   }
 
+#if BUILDFLAG(ENABLE_SHOT_HEIF)
+  const FastSharedBufferReader reader(
+      SegmentReader::CreateFromSharedBuffer(base::WrapRefCounted(&data)));
+  if (HeifImageDecoder::SniffFileType(reader, data.size()) ==
+      HeifImageDecoder::FileType::kIncomplete) {
+    return false;
+  }
+#endif
   return true;
 }
 

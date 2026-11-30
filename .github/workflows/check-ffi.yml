@@ -130,7 +130,9 @@ jobs:
         run: |
           cli="out/ffi-native/shotium-cli-$PLATFORM/shotium"
           if [[ "$RUNNER_OS" == "Windows" ]]; then cli="$cli.exe"; fi
-          pnpm verify:delivery --platform-dir out/ffi-npm --cli "$cli"
+          checks=()
+          if [[ "$PLATFORM" == "windows-amd64" ]]; then checks+=(--require-heif); fi
+          pnpm verify:delivery --platform-dir out/ffi-npm --cli "$cli" "${checks[@]}"
 
       - name: Alpine musl runtime, network, FFI and npm delivery
         if: ${{ endsWith(inputs.platform, '-musl') }}

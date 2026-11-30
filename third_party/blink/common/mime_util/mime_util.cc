@@ -13,6 +13,7 @@
 #include "base/feature_list.h"
 #include "base/strings/string_util.h"
 #include "build/build_config.h"
+#include "build/shot_heif_buildflags.h"
 #include "net/base/mime_util.h"
 #include "third_party/blink/public/common/buildflags.h"
 #include "third_party/blink/public/common/features.h"
@@ -53,6 +54,10 @@ constexpr auto kSupportedImageTypes = base::MakeFixedFlatSet<std::string_view>({
     "image/png",
     "image/apng",
     "image/gif",
+#if BUILDFLAG(ENABLE_SHOT_HEIF)
+    "image/heic",
+    "image/heif",
+#endif
     "image/bmp",
     "image/vnd.microsoft.icon",  // ico
     "image/x-icon",              // ico

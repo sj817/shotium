@@ -438,6 +438,14 @@ shotium/
 - Building the engine requires a `gclient` checkout with this repository as `src`, the platform C++ toolchain, and ~40 GB free disk space
 - Followed by `pnpm build:engine`
 
+The Windows x64 preview builds can decode the primary still image of HEVC-based
+HEIC/HEIF files. To enable it in a local Windows x64 build, set
+`shot_heif_sdk_dir = "//out/heif-sdk/install"` in `out/Shot/args.gn`, then run
+`pnpm build:engine --gen-only`, `pnpm build:heif-sdk` and `pnpm build:engine`.
+The SDK build verifies pinned libheif and libde265 sources before compiling.
+Keep `heif.dll`, `libde265.dll` and `HEIF-NOTICES.txt` beside the engine when
+moving or packaging it.
+
 For detailed build options, directory rules, and verification suites, see [CLAUDE.md](CLAUDE.md); for architectural history, see [apps/docs](apps/docs/README.md)
 
 ## Contributing

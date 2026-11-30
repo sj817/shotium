@@ -6,7 +6,7 @@ import path from 'node:path';
 import test, {type TestContext} from 'node:test';
 import {execa} from 'execa';
 import {
-  archiveMarkdown, collectNativeArchives, releaseArchives, releasePlatforms,
+  archiveMarkdown, collectNativeArchives, heifRuntimeFiles, releaseArchives, releasePlatforms,
   sha256File, stageNativeDelivery, verifyNativeDelivery, verifyReleaseChecksums, writeReleaseChecksums,
 } from '../lib/release-artifacts.ts';
 
@@ -86,6 +86,28 @@ test('missing native input and a nonempty stage fail without merging a delivery'
   await assert.rejects(verifyNativeDelivery('cli', 'win', dest), /unexpected cli delivery contents/);
   await rm(path.join(fixture.build, 'shotium.exe'));
   await assert.rejects(stageNativeDelivery({...fixture, kind: 'cli', os: 'win', dest: dest + '-new'}), /missing.*shotium.exe/);
+});
+
+test('a Windows HEIF build ships the two DLLs and their notices as a group', async t => {
+  const directory = await temporary(t);
+  const fixture = await nativeFixture(directory);
+  const flagsDir = path.join(fixture.build, 'gen/build');
+  const flags = path.join(flagsDir, 'shot_heif_buildflags.h');
+  await mkdir(flagsDir, {recursive: true});
+  await writeFile(flags, '#define BUILDFLAG_INTERNAL_ENABLE_SHOT_HEIF() (1)\n');
+  for (const file of heifRuntimeFiles) await writeFile(path.join(fixture.build, file), file);
+  for (const kind of ['cli', 'c-abi', 'node'] as const) {
+    const dest = path.join(directory, kind);
+    await stageNativeDelivery({...fixture, kind, os: 'win', dest});
+    const files = await verifyNativeDelivery(kind, 'win', dest);
+    assert.deepEqual(files.filter(file => heifRuntimeFiles.some(runtime => runtime === file)), heifRuntimeFiles);
+    await rm(path.join(dest, 'libde265.dll'));
+    await assert.rejects(verifyNativeDelivery(kind, 'win', dest), /unexpected.*delivery contents/);
+  }
+  await writeFile(flags, '#define BUILDFLAG_INTERNAL_ENABLE_SHOT_HEIF() (0)\n');
+  const disabled = path.join(directory, 'disabled');
+  await stageNativeDelivery({...fixture, kind: 'node', os: 'win', dest: disabled});
+  assert.deepEqual(await verifyNativeDelivery('node', 'win', disabled), ['LICENSE', 'shotium.node']);
 });
 
 test('packaged markdown links point to the guides, header and license actually shipped', () => {

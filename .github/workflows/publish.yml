@@ -210,6 +210,10 @@ jobs:
         # ask which one it is.
         run: |
           version=$(node -p "require('./apps/typescript/package.json').version")
+          prerelease=false
+          if [[ "${version%%+*}" == *-* ]]; then
+            prerelease=true
+          fi
           if [ "$EVENT" = "push" ]; then
             tag="$REF_NAME"
             dry_run=false
@@ -224,9 +228,10 @@ jobs:
             echo "VERSION=$version"
             echo "DRY_RUN=$dry_run"
             echo "RELEASE=$release"
+            echo "PRERELEASE=$prerelease"
           } >> "$GITHUB_ENV"
           echo "event=$EVENT tag=$tag version=$version" \
-               "dry_run=$dry_run release=$release"
+               "dry_run=$dry_run release=$release prerelease=$prerelease"
 
       - name: the tag and the package agree
         # A tag that does not match the version in the tree publishes the wrong
@@ -382,9 +387,12 @@ jobs:
         # package to restricted, which would publish successfully and install
         # for nobody.
         run: |
-          flags="--access public"
+          flags=(--access public)
+          if [ "$PRERELEASE" = "true" ]; then
+            flags+=(--tag next)
+          fi
           if [ "$DRY_RUN" = "true" ]; then
-            flags="$flags --dry-run"
+            flags+=(--dry-run)
             echo "=== dry run: nothing below becomes public ==="
           fi
           # Already on the registry from an earlier attempt at this version:
@@ -404,13 +412,13 @@ jobs:
               echo "@pixel.js/shotium-$plat@$VERSION is already on the registry; skipping"
               continue
             fi
-            npm publish "dist/npm/pixel.js-shotium-$plat-$VERSION.tgz" $flags
+            npm publish "dist/npm/pixel.js-shotium-$plat-$VERSION.tgz" "${flags[@]}"
           done
           echo "--- @pixel.js/shotium"
           if published "@pixel.js/shotium"; then
             echo "@pixel.js/shotium@$VERSION is already on the registry; skipping"
           else
-            npm publish ./apps/typescript $flags
+            npm publish ./apps/typescript "${flags[@]}"
           fi
 
       - name: the packages are actually there
@@ -441,9 +449,12 @@ jobs:
         # Last, and only now: the shim depends on @pixel.js/shotium at this
         # version, and the step above is what proves the registry serves it.
         run: |
-          flags="--access public"
+          flags=(--access public)
+          if [ "$PRERELEASE" = "true" ]; then
+            flags+=(--tag next)
+          fi
           if [ "$DRY_RUN" = "true" ]; then
-            flags="$flags --dry-run"
+            flags+=(--dry-run)
             echo "=== dry run: nothing below becomes public ==="
           fi
           echo "--- @shotkit/shotium"
@@ -451,7 +462,7 @@ jobs:
              [ "$(curl -s -o /dev/null -w '%{http_code}' "https://registry.npmjs.org/@shotkit/shotium/$VERSION")" = "200" ]; then
             echo "@shotkit/shotium@$VERSION is already on the registry; skipping"
           else
-            npm publish ./dist/legacy/shotium $flags
+            npm publish ./dist/legacy/shotium "${flags[@]}"
           fi
 
       - name: the legacy name is actually there
@@ -534,15 +545,20 @@ jobs:
           # release only because that is where the engine workflows staged
           # them for publishing, which is now what artifacts are for.
           pnpm package:checksums --dir dist/release --check
+          release_flags=()
+          if [ "$PRERELEASE" = "true" ]; then
+            release_flags+=(--prerelease --latest=false)
+          fi
           gh release create "$TAG" \
             --repo "$GITHUB_REPOSITORY" \
             --title "$TAG" \
             --target "$GITHUB_SHA" \
             --notes-file /tmp/notes.md \
+            "${release_flags[@]}" \
             dist/release/*.7z dist/release/SHA256SUMS
 
       - name: dispatch the published-version benchmark
-        if: ${{ env.RELEASE == 'true' && env.DRY_RUN != 'true' }}
+        if: ${{ env.RELEASE == 'true' && env.DRY_RUN != 'true' && env.PRERELEASE != 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
         # A release made by GITHUB_TOKEN does not recursively trigger ordinary

@@ -18,7 +18,7 @@
 // check-ffi turn that archive into the package for the version at hand, so
 // the version bump commit does not need the engine rebuilt.
 //
-// npm ships the Node addon and the two resource packs it reads. The CLI
+// npm ships the Node addon and any codec DLLs needed by that addon. The CLI
 // executable and the C ABI library are GitHub Release artifacts: the addon
 // is a complete copy of the engine and node never spawns the executable, so
 // a second copy in the package was 41 MB that nothing loaded. The command
@@ -37,7 +37,7 @@ import path from 'node:path';
 import {cac} from 'cac';
 import {execa} from 'execa';
 
-import {verifyNativeDelivery, type NativeOS} from '../lib/release-artifacts.ts';
+import {heifBuildEnabled, heifRuntimeFiles, verifyNativeDelivery, type NativeOS} from '../lib/release-artifacts.ts';
 import {resolve} from '../lib/repo.ts';
 
 // This script uses win/linux/mac; public Release archives use windows/linux/macos.
@@ -66,7 +66,7 @@ function copy(from: string, to: string, mode?: number): void {
   if (mode !== undefined) chmodSync(to, mode);
 }
 
-function main(args: {build: string; os: string; arch: string; dest: string; addon?: string; libc?: string}): void {
+function main(args: {build: string; os: string; arch: string; dest: string; addon?: string; libc?: string; archiveFiles?: string[]}): void {
   const platform = PLATFORMS[args.os];
   if (!platform) throw new Error(`--os must be one of ${Object.keys(PLATFORMS).join(', ')}`);
   if (!ARCHES.includes(args.arch)) throw new Error(`--arch must be one of ${ARCHES.join(', ')}`);
@@ -85,11 +85,13 @@ function main(args: {build: string; os: string; arch: string; dest: string; addo
   const name = `@pixel.js/shotium-${platform.npmOs}-${args.arch}${suffix}`;
   const buildDir = resolve(args.build);
   const dest = resolve(args.dest, `shotium-${args.os}-${args.arch}${suffix}`);
+  const hasHeif = args.os === 'win' && (args.archiveFiles?.includes('heif.dll') ?? heifBuildEnabled(buildDir));
+  const extra = hasHeif ? [...platform.extra, ...heifRuntimeFiles] : platform.extra;
 
   rmSync(dest, {recursive: true, force: true});
   mkdirSync(dest, {recursive: true});
   const shipped: string[] = [];
-  for (const file of platform.extra) {
+  for (const file of extra) {
     copy(path.join(buildDir, file), path.join(dest, file), 0o644);
     shipped.push(file);
   }
@@ -123,7 +125,7 @@ function main(args: {build: string; os: string; arch: string; dest: string; addo
       `# ${name}\n\n` +
           `The shotium engine built for ${args.os}-${args.arch}${libc ? ` (${libc})` : ''}.\n\n` +
           'This package is one of eight, and holds bytes rather than code: the\n' +
-          'Node addon and the two resource packs it reads. The standalone CLI\n' +
+          'Node addon and any codec libraries it needs. The standalone CLI\n' +
           'and the C ABI library are on the GitHub releases page, not here.\n\n' +
           'Install [`@pixel.js/shotium`](https://www.npmjs.com/package/' +
           '@pixel.js/shotium) instead. It depends on all eight and pnpm installs\n' +
@@ -135,7 +137,7 @@ function main(args: {build: string; os: string; arch: string; dest: string; addo
 
 // Extract a shotium-node-<platform>.7z and check it is exactly the node
 // delivery before anything is copied out of it.
-async function extractNodeArchive(archive: string, osName: NativeOS, sevenzip: string): Promise<{dir: string; cleanup: () => void}> {
+async function extractNodeArchive(archive: string, osName: NativeOS, sevenzip: string): Promise<{dir: string; files: string[]; cleanup: () => void}> {
   const temporary = mkdtempSync(path.join(os.tmpdir(), 'shotium-node-archive-'));
   const cleanup = () => rmSync(temporary, {recursive: true, force: true});
   try {
@@ -143,8 +145,8 @@ async function extractNodeArchive(archive: string, osName: NativeOS, sevenzip: s
     const entries = readdirSync(temporary, {withFileTypes: true});
     if (entries.length !== 1 || !entries[0].isDirectory()) throw new Error(`${archive} must contain exactly one directory`);
     const dir = path.join(temporary, entries[0].name);
-    await verifyNativeDelivery('node', osName, dir);
-    return {dir, cleanup};
+    const files = await verifyNativeDelivery('node', osName, dir);
+    return {dir, files, cleanup};
   } catch (error) {
     cleanup();
     throw error;
@@ -153,7 +155,7 @@ async function extractNodeArchive(archive: string, osName: NativeOS, sevenzip: s
 
 const cli = cac('pnpm package:platform');
 cli.command('', 'assemble one @pixel.js/shotium-<os>-<arch> package directory')
-    .option('--build <dir>', 'the build directory holding the packs')
+    .option('--build <dir>', 'the directory holding the engine build outputs')
     .option('--addon <file>', 'the GN-built Node addon from this build')
     .option('--from-archive <file>', 'a shotium-node-<platform>.7z from an engine artifact, instead of --build/--addon')
     .option('--sevenzip <command>', '7-Zip executable, for --from-archive', {default: process.env.SHOTIUM_SEVENZIP || '7z'})
@@ -168,9 +170,9 @@ cli.command('', 'assemble one @pixel.js/shotium-<os>-<arch> package directory')
         }
         if (options.fromArchive) {
           if (options.build || options.addon) throw new Error('--from-archive replaces --build and --addon');
-          const {dir, cleanup} = await extractNodeArchive(options.fromArchive, options.os as NativeOS, options.sevenzip);
+          const {dir, files, cleanup} = await extractNodeArchive(options.fromArchive, options.os as NativeOS, options.sevenzip);
           try {
-            main({build: dir, addon: path.join(dir, 'shotium.node'), os: options.os!, arch: options.arch!, libc: options.libc, dest: options.dest!});
+            main({build: dir, addon: path.join(dir, 'shotium.node'), os: options.os!, arch: options.arch!, libc: options.libc, dest: options.dest!, archiveFiles: files});
           } finally {
             cleanup();
           }

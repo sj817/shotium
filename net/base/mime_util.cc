@@ -25,6 +25,7 @@
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
 #include "build/build_config.h"
+#include "build/shot_heif_buildflags.h"
 #include "net/base/platform_mime_util.h"
 #include "net/http/http_util.h"
 
@@ -185,6 +186,10 @@ static const MimeInfo kPrimaryMappings[] = {
     {"audio/x-m4a", "m4a"},
     {"image/avif", "avif"},
     {"image/gif", "gif"},
+#if BUILDFLAG(ENABLE_SHOT_HEIF)
+    {"image/heic", "heic"},
+    {"image/heif", "heif"},
+#endif
     {"image/jpeg", "jpeg,jpg,jpe"},
     {"image/jxl", "jxl"},
     {"image/png", "png"},

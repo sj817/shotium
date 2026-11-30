@@ -221,6 +221,7 @@ shot_compatible_source_set("common") {
     "//base",
     "//build:android_buildflags",
     "//build:chromecast_buildflags",
+    "//build:shot_heif_buildflags",
     "//mojo/public/cpp/system",
     "//net",
     "//services/metrics/public/cpp:metrics_cpp",

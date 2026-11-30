@@ -438,6 +438,13 @@ shotium/
 - 若需自行构建引擎，需配置以本仓库为 `src` 的 `gclient` 环境、对应平台的 C++ 编译工具链及约 40 GB 可用磁盘空间
 - 随后执行 `pnpm build:engine`
 
+Windows x64 预发布构建支持解码采用 HEVC 编码的 HEIC/HEIF 静态主图。
+如需在本地 Windows x64 构建中启用，在 `out/Shot/args.gn` 中设置
+`shot_heif_sdk_dir = "//out/heif-sdk/install"`，然后依次运行
+`pnpm build:engine --gen-only`、`pnpm build:heif-sdk` 和 `pnpm build:engine`。
+SDK 构建会校验指定版本的 libheif 和 libde265 源码。移动或打包引擎时，
+请将 `heif.dll`、`libde265.dll` 和 `HEIF-NOTICES.txt` 与引擎产物放在同一目录。
+
 详细构建参数、目录规约与验证套件请查阅维护者指南 [CLAUDE.md](CLAUDE.md)，技术架构演进请参阅 [apps/docs](apps/docs/README.zh.md)
 
 ## 参与贡献

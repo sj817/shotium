@@ -951,6 +951,7 @@ component("net") {
 
   deps = [
     ":cronet_buildflags",
+    "//build:shot_heif_buildflags",
     ":net_deps",
     "//components/network_time/time_tracker",
     "//net/http:transport_security_state_generated_files",

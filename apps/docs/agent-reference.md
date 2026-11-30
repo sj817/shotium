@@ -329,10 +329,15 @@ build loop. Read the affected workflow and source action for CI changes.
   roots are `shotium-cli-<platform>`, `shotium-c-abi-<platform>` and
   `shotium-example-<language>`, each compressed as real `.7z`.
 - Resource packs are compiled into every binary; no archive ships `.pak`
-  files. CLI contains only its executable and license. C ABI contains the
+  files. CLI contains its executable and license. C ABI contains the
   shared library, header, English/Chinese guides and license; Windows also includes the import library. Examples contain tracked
   source/dependency/lock files, the page, docs and `manifest.json`, without
   native binaries. That manifest retains version, commit and file hashes.
+- HEIF-enabled Windows builds carry `heif.dll`, `libde265.dll` and
+  `HEIF-NOTICES.txt` in the CLI, C ABI and Node deliveries. The installed npm
+  platform package carries the same files beside `shotium.node`.
+- SemVer prereleases publish all ten npm packages to `next` and create a
+  GitHub prerelease. Release benchmarks run for stable versions.
 - `pnpm package:cli` and `pnpm package:c-abi` stage separate empty directories;
   `--check` validates the exact file set of an extracted delivery.
   `pnpm package:examples` compresses and extracts all five examples to check

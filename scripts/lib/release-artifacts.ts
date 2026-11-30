@@ -1,6 +1,6 @@
 // The public Release contract: isolated native deliveries and one checksum list.
 import {createHash} from 'node:crypto';
-import {constants, createReadStream} from 'node:fs';
+import {constants, createReadStream, readFileSync} from 'node:fs';
 import {chmod, copyFile, mkdir, readFile, readdir, stat, writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import {platforms} from './platforms.ts';
@@ -20,7 +20,17 @@ export const releaseArchives = [
 // attachment.
 export type NativeKind = 'cli' | 'c-abi' | 'node';
 export type NativeOS = 'win' | 'linux' | 'mac';
-// The resource packs are compiled into every binary; nothing ships beside it.
+export const heifRuntimeFiles = ['HEIF-NOTICES.txt', 'heif.dll', 'libde265.dll'] as const;
+
+export function heifBuildEnabled(build: string): boolean {
+  try {
+    const flags = readFileSync(path.join(build, 'gen/build/shot_heif_buildflags.h'), 'utf8');
+    return /^#define BUILDFLAG_INTERNAL_ENABLE_SHOT_HEIF\(\) \(1\)\s*$/m.test(flags);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw error;
+  }
+}
 
 export function nativeFiles(kind: NativeKind, os: NativeOS): string[] {
   if (!['win', 'linux', 'mac'].includes(os)) throw new Error('--os must be win, linux or mac');
@@ -42,6 +52,7 @@ export async function stageNativeDelivery(options: {
     'C_ABI.md': 'apps/c-abi/README.md', 'C_ABI.zh.md': 'apps/c-abi/README.zh.md',
   };
   const files = nativeFiles(options.kind, options.os);
+  if (options.os === 'win' && heifBuildEnabled(options.build)) files.push(...heifRuntimeFiles);
   const inputs = files.map(name => ({name, source: docs[name] ? path.join(source, docs[name]) : path.join(options.build, name)}));
   for (const input of inputs) {
     const info = await stat(input.source).catch(() => undefined);
@@ -112,12 +123,16 @@ export async function collectNativeArchives(source: string, destination: string)
 }
 
 
-export async function verifyNativeDelivery(kind: NativeKind, os: NativeOS, directory: string): Promise<void> {
+export async function verifyNativeDelivery(kind: NativeKind, os: NativeOS, directory: string): Promise<string[]> {
   const entries = await readdir(directory, {withFileTypes: true});
+  const files = entries.map(entry => entry.name).sort();
+  const expected = nativeFiles(kind, os);
+  if (os === 'win' && heifRuntimeFiles.some(file => files.includes(file))) expected.push(...heifRuntimeFiles);
   if (entries.some(entry => !entry.isFile()) ||
-      entries.map(entry => entry.name).sort().join('\n') !== nativeFiles(kind, os).sort().join('\n')) {
+      files.join('\n') !== expected.sort().join('\n')) {
     throw new Error('unexpected ' + kind + ' delivery contents: ' + directory);
   }
+  return files;
 }
 
 export async function sha256File(file: string): Promise<string> {

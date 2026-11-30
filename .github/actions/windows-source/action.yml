@@ -310,10 +310,20 @@ runs:
       # -- a different args.gn would invalidate every object in it.
       run: |
         New-Item -ItemType Directory -Force out/Shot | Out-Null
-        @(
+        $argsLines = @(
           'import("//build/args/shot.gn")'
           "win_ntddi_version = ""$env:WIN_NTDDI_VERSION"""
           "target_cpu = ""${{ inputs.cpu }}"""
-        ) | Out-File -FilePath out/Shot/args.gn -Encoding ascii
+        )
+        if ('${{ inputs.cpu }}' -eq 'x64') {
+          $argsLines += 'shot_heif_sdk_dir = "//out/heif-sdk/install"'
+        }
+        $argsLines | Out-File -FilePath out/Shot/args.gn -Encoding ascii
         Get-Content out/Shot/args.gn
         gn gen out/Shot
+
+    - name: build the pinned HEIF SDK
+      if: inputs.cpu == 'x64'
+      shell: pwsh
+      working-directory: src
+      run: pnpm build:heif-sdk
