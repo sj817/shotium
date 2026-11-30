@@ -51,6 +51,10 @@ async function main(): Promise<void> {
   if (!environment.PATH || !environment.INCLUDE || !environment.LIB) {
     throw new Error('out/Shot/environment.x64 is missing the C++ toolchain environment');
   }
+  // Depot Tools also puts an extensionless shell wrapper named ninja on PATH.
+  // CMake needs a Windows executable it can invoke directly.
+  const {stdout} = await execa('where.exe', ['ninja.exe'], {env: environment});
+  const ninja = stdout.split(/\r?\n/)[0]!.trim();
 
   const [de265, heif] = await Promise.all(sources.map(extractSource));
   const cmake = (args: string[]) => execa('cmake', args, {env: environment, stdio: 'inherit'});
@@ -58,7 +62,7 @@ async function main(): Promise<void> {
   async function build(name: string, source: string, options: string[]): Promise<void> {
     const output = path.join(sdk, name);
     await cmake([
-      '-S', source, '-B', output, '-G', 'Ninja',
+      '-S', source, '-B', output, '-G', 'Ninja', '-DCMAKE_MAKE_PROGRAM=' + ninja,
       '-DCMAKE_C_COMPILER=' + path.join(llvm, 'clang-cl.exe'),
       '-DCMAKE_CXX_COMPILER=' + path.join(llvm, 'clang-cl.exe'),
       '-DCMAKE_LINKER=' + path.join(llvm, 'lld-link.exe'),
