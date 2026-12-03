@@ -17,7 +17,8 @@ mkdir -p "$(dirname "$report")"
 
 for binary in "$@"; do
   test -f "$binary" || { echo "missing ELF: $binary" >&2; exit 1; }
-  needed=$("$readelf_bin" --dynamic "$binary" |
+  dynamic=$("$readelf_bin" --dynamic "$binary")
+  needed=$(printf '%s\n' "$dynamic" |
     sed -n 's/.*Shared library: \[\([^]]*\)\].*/\1/p')
   interpreter=$("$readelf_bin" --program-headers "$binary" |
     sed -n 's/.*Requesting program interpreter: \([^]]*\)\].*/\1/p')
@@ -35,8 +36,13 @@ for binary in "$@"; do
     esac
   fi
 
-  runpath=$("$readelf_bin" --dynamic "$binary" |
+  # Chromium executables use DT_RPATH. Use it when DT_RUNPATH is absent.
+  search_path=$(printf '%s\n' "$dynamic" |
     sed -n 's/.*(RUNPATH).*\[\([^]]*\)\].*/\1/p')
+  if [ -z "$search_path" ]; then
+    search_path=$(printf '%s\n' "$dynamic" |
+      sed -n 's/.*(RPATH).*\[\([^]]*\)\].*/\1/p')
+  fi
   unexpected=
   for dependency in $needed; do
     case "$libc:$dependency" in
@@ -45,7 +51,7 @@ for binary in "$@"; do
           echo "$binary is missing its bundled dependency: $dependency" >&2
           exit 1
         fi
-        case ":$runpath:" in
+        case ":$search_path:" in
           *':$ORIGIN:'*) ;;
           *) echo "$binary does not search its own directory for $dependency" >&2; exit 1 ;;
         esac
