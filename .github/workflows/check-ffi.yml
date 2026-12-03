@@ -99,7 +99,9 @@ jobs:
             sh scripts/ci/check-linux-deps.sh glibc \
               "out/ffi-native/shotium-cli-$PLATFORM/shotium" \
               "out/ffi-native/shotium-c-abi-$PLATFORM/libshotium.so" \
-              "out/ffi-native/shotium-node-$PLATFORM/shotium.node"
+              "out/ffi-native/shotium-node-$PLATFORM/shotium.node" \
+              "out/ffi-native/shotium-cli-$PLATFORM/libheif.so.1" \
+              "out/ffi-native/shotium-cli-$PLATFORM/libde265.so.0"
           fi
           pnpm package:platform --from-archive "out/ffi-archive/shotium-node-$PLATFORM.7z" \
             --os "$os" --arch "$cpu" "${libc_args[@]}" --dest out/ffi-npm-stage --sevenzip "$sevenzip"
@@ -119,7 +121,7 @@ jobs:
           for language in go python rust csharp java; do
             pnpm verify:ffi --cli "$cli" --library-dir "out/ffi-native/shotium-c-abi-$PLATFORM" \
               --source-dir "out/language-sources/shotium-example-$language" \
-              --languages "$language" --output "out/ffi-check/$language"
+              --require-heif --languages "$language" --output "out/ffi-check/$language"
           done
 
       - name: clean npm installation
@@ -130,9 +132,7 @@ jobs:
         run: |
           cli="out/ffi-native/shotium-cli-$PLATFORM/shotium"
           if [[ "$RUNNER_OS" == "Windows" ]]; then cli="$cli.exe"; fi
-          checks=()
-          if [[ "$PLATFORM" == "windows-amd64" ]]; then checks+=(--require-heif); fi
-          pnpm verify:delivery --platform-dir out/ffi-npm --cli "$cli" "${checks[@]}"
+          pnpm verify:delivery --platform-dir out/ffi-npm --cli "$cli" --require-heif
 
       - name: Alpine musl runtime, network, FFI and npm delivery
         if: ${{ endsWith(inputs.platform, '-musl') }}

@@ -87,7 +87,13 @@ component("image_decoders") {
       "heif/heif_image_decoder.h",
     ]
     include_dirs = [ "$shot_heif_sdk_dir/include" ]
-    libs = [ "$shot_heif_sdk_dir/lib/heif.lib" ]
+    if (is_win) {
+      libs = [ "$shot_heif_sdk_dir/lib/heif.lib" ]
+    } else if (is_mac) {
+      libs = [ "$shot_heif_sdk_dir/lib/libheif.dylib" ]
+    } else {
+      libs = [ "$shot_heif_sdk_dir/lib/libheif.so" ]
+    }
     data_deps = [ ":shot_heif_runtime" ]
   }
 
@@ -102,11 +108,26 @@ component("image_decoders") {
 
 if (enable_shot_heif) {
   copy("shot_heif_runtime") {
-    sources = [
-      "$shot_heif_sdk_dir/bin/HEIF-NOTICES.txt",
-      "$shot_heif_sdk_dir/bin/heif.dll",
-      "$shot_heif_sdk_dir/bin/libde265.dll",
-    ]
+    if (is_win) {
+      sources = [
+        "$shot_heif_sdk_dir/bin/HEIF-NOTICES.txt",
+        "$shot_heif_sdk_dir/bin/heif.dll",
+        "$shot_heif_sdk_dir/bin/libde265.dll",
+      ]
+    } else {
+      sources = [ "$shot_heif_sdk_dir/runtime/HEIF-NOTICES.txt" ]
+      if (is_mac) {
+        sources += [
+          "$shot_heif_sdk_dir/runtime/libheif.1.dylib",
+          "$shot_heif_sdk_dir/runtime/libde265.0.dylib",
+        ]
+      } else {
+        sources += [
+          "$shot_heif_sdk_dir/runtime/libheif.so.1",
+          "$shot_heif_sdk_dir/runtime/libde265.so.0",
+        ]
+      }
+    }
     outputs = [ "$root_out_dir/{{source_file_part}}" ]
   }
 }

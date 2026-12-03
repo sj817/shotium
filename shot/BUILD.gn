@@ -199,6 +199,9 @@ if (is_win) {
   shot_link_flags = [ "/errorlimit:0" ]
 } else {
   shot_link_flags = []
+  if (is_linux && enable_shot_heif) {
+    shot_link_flags += [ "-Wl,-rpath=\$ORIGIN" ]
+  }
 }
 
 # shotium.exe: the command line, and the resident worker behind --serve.
@@ -270,7 +273,7 @@ shared_library("shot_c") {
 
   ldflags = shot_link_flags
 
-  if (enable_shot_heif) {
+  if (is_win && enable_shot_heif) {
     sources += [ "shot_heif_delay_load_win.cc" ]
     ldflags += [ "/DELAYLOAD:heif.dll" ]
   }

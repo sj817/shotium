@@ -438,13 +438,17 @@ shotium/
 - Building the engine requires a `gclient` checkout with this repository as `src`, the platform C++ toolchain, and ~40 GB free disk space
 - Followed by `pnpm build:engine`
 
-The Windows x64 preview builds can decode the primary still image of HEVC-based
-HEIC/HEIF files. To enable it in a local Windows x64 build, set
-`shot_heif_sdk_dir = "//out/heif-sdk/install"` in `out/Shot/args.gn`, then run
-`pnpm build:engine --gen-only`, `pnpm build:heif-sdk` and `pnpm build:engine`.
-The SDK build verifies pinned libheif and libde265 sources before compiling.
-Keep `heif.dll`, `libde265.dll` and `HEIF-NOTICES.txt` beside the engine when
-moving or packaging it.
+The release build matrix enables HEVC-based HEIC/HEIF decoding on Windows,
+macOS and Linux, including glibc and musl. Shotium renders the primary still
+image when present and the first frame of an HEVC image sequence otherwise.
+
+To enable HEIF in a local build, set `shot_heif_sdk_dir = "//out/heif-sdk/install"` in `out/Shot/args.gn`. On Windows,
+first run `pnpm build:engine --gen-only` to prepare the target compiler environment.
+Run `pnpm build:heif-sdk` and then `pnpm build:engine`. For a cross-build, pass
+`--cpu <x64|arm64>` to the SDK command. On Linux, `--linux-libc <glibc|musl>`
+selects the matching Docker build environment. The SDK command verifies the
+pinned libheif and libde265 source archives. Keep the two bundled codec libraries
+and `HEIF-NOTICES.txt` beside the engine when moving it.
 
 For detailed build options, directory rules, and verification suites, see [CLAUDE.md](CLAUDE.md); for architectural history, see [apps/docs](apps/docs/README.md)
 

@@ -85,8 +85,9 @@ function main(args: {build: string; os: string; arch: string; dest: string; addo
   const name = `@pixel.js/shotium-${platform.npmOs}-${args.arch}${suffix}`;
   const buildDir = resolve(args.build);
   const dest = resolve(args.dest, `shotium-${args.os}-${args.arch}${suffix}`);
-  const hasHeif = args.os === 'win' && (args.archiveFiles?.includes('heif.dll') ?? heifBuildEnabled(buildDir));
-  const extra = hasHeif ? [...platform.extra, ...heifRuntimeFiles] : platform.extra;
+  const runtime = heifRuntimeFiles[args.os as NativeOS];
+  const hasHeif = args.archiveFiles?.includes('HEIF-NOTICES.txt') ?? heifBuildEnabled(buildDir);
+  const extra = hasHeif ? [...platform.extra, ...runtime] : platform.extra;
 
   rmSync(dest, {recursive: true, force: true});
   mkdirSync(dest, {recursive: true});

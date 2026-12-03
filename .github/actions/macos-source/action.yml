@@ -215,6 +215,11 @@ runs:
       working-directory: src
       run: pnpm build:node-sdk
 
+    - name: build the pinned HEIF SDK
+      shell: bash
+      working-directory: src
+      run: pnpm build:heif-sdk
+
     - name: gn gen
       shell: bash
       working-directory: src
@@ -224,6 +229,7 @@ runs:
         mkdir -p out/Shot
         cat > out/Shot/args.gn <<'EOF'
         import("//build/args/shot-mac.gn")
+        shot_heif_sdk_dir = "//out/heif-sdk/install"
         EOF
         cat out/Shot/args.gn
         gn gen out/Shot

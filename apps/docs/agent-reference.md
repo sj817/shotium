@@ -333,9 +333,12 @@ build loop. Read the affected workflow and source action for CI changes.
   shared library, header, English/Chinese guides and license; Windows also includes the import library. Examples contain tracked
   source/dependency/lock files, the page, docs and `manifest.json`, without
   native binaries. That manifest retains version, commit and file hashes.
-- HEIF-enabled Windows builds carry `heif.dll`, `libde265.dll` and
-  `HEIF-NOTICES.txt` in the CLI, C ABI and Node deliveries. The installed npm
-  platform package carries the same files beside `shotium.node`.
+- The eight release targets bundle libheif, libde265 and `HEIF-NOTICES.txt`
+  beside the CLI, C ABI library and Node addon. Use the files from the same
+  target archive, including the matching libc on Linux. The Windows loader
+  resolves DLLs beside the module, macOS uses `@loader_path` and Linux uses
+  `$ORIGIN`. The native delivery checks render both the still image and the
+  first frame of a sequence on the target platform.
 - SemVer prereleases publish all ten npm packages to `next` and create a
   GitHub prerelease. Release benchmarks run for stable versions.
 - `pnpm package:cli` and `pnpm package:c-abi` stage separate empty directories;

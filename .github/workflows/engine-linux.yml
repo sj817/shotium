@@ -161,6 +161,29 @@ jobs:
           SHOT_FINGERPRINT: ${{ steps.fingerprint.outputs.fingerprint }}
         run: pnpm ci:select-shards
 
+  heif-sdk:
+    name: Build the target HEIF SDK
+    runs-on: ${{ contains(inputs.platform, 'arm64') && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: scripts
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 9.15.9
+      - run: pnpm -C scripts install --frozen-lockfile
+      - run: pnpm build:heif-sdk --cpu "$SHOT_CPU" --linux-libc "$SHOT_LIBC"
+      - run: tar -C out/heif-sdk -cf out/heif-sdk/sdk.tar install
+      - uses: actions/upload-artifact@v7
+        with:
+          name: heif-sdk-${{ inputs.platform }}
+          path: out/heif-sdk/sdk.tar
+          if-no-files-found: error
+          retention-days: 3
+
   # Sharding. ninja's idea of "up to date" is the outputs plus .ninja_log and
   # .ninja_deps, and N runners that ran the same gn gen share one graph. So
   # each shard builds every Nth object of the graph (with whatever generated
@@ -187,7 +210,7 @@ jobs:
   # ninja would rebuild everything below them.
   compile:
     name: "compile: shotium-${{ inputs.platform }}-${{ needs.meta.outputs.fingerprint }} ${{ matrix.shard }}/${{ needs.meta.outputs.shard_count }}"
-    needs: meta
+    needs: [meta, heif-sdk]
     if: inputs.mode == 'build' && needs.meta.outputs.shard_count != '1'
     runs-on: ubuntu-24.04
     timeout-minutes: 350
@@ -274,7 +297,7 @@ jobs:
     # fatal either way: the merge brings in whatever did compile, ninja
     # rebuilds the rest, and the failure is reported here with the real
     # error rather than as a missing artifact.
-    needs: meta
+    needs: [meta, heif-sdk]
     runs-on: ubuntu-24.04
     timeout-minutes: 350
 

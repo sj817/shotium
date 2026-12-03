@@ -5,6 +5,7 @@
 #include "third_party/blink/renderer/platform/image-decoders/heif/heif_image_decoder.h"
 
 #include <libheif/heif.h>
+#include <libheif/heif_sequences.h>
 
 #include <algorithm>
 #include <array>
@@ -40,6 +41,8 @@ struct HeifImageDecoder::Source {
       heif_context_alloc(), heif_context_free};
   std::unique_ptr<heif_image_handle, decltype(&heif_image_handle_release)> handle{
       nullptr, heif_image_handle_release};
+  std::unique_ptr<heif_track, decltype(&heif_track_release)> track{
+      nullptr, heif_track_release};
 };
 
 // static
@@ -78,6 +81,7 @@ HeifImageDecoder::FileType HeifImageDecoder::SniffFileType(
   const auto box =
       reader.GetConsecutiveData(0, static_cast<size_t>(box_size), box_buffer);
   bool has_mif1 = false;
+  bool has_hevc_sequence = false;
   bool has_avif = false;
   for (size_t offset = header_size; offset < box.size(); offset += 4) {
     if (offset == header_size + 4) {
@@ -90,11 +94,19 @@ HeifImageDecoder::FileType HeifImageDecoder::SniffFileType(
         brand == base::byte_span_from_cstring("heis")) {
       return FileType::kHeic;
     }
+    has_hevc_sequence |= brand == base::byte_span_from_cstring("hevc") ||
+                         brand == base::byte_span_from_cstring("hevx");
     has_mif1 |= brand == base::byte_span_from_cstring("mif1");
     has_avif |= brand == base::byte_span_from_cstring("avif") ||
                 brand == base::byte_span_from_cstring("avis");
   }
-  return has_mif1 && !has_avif ? FileType::kHeif : FileType::kNoMatch;
+  if (has_avif) {
+    return FileType::kNoMatch;
+  }
+  if (has_hevc_sequence) {
+    return FileType::kHeic;
+  }
+  return has_mif1 ? FileType::kHeif : FileType::kNoMatch;
 }
 
 HeifImageDecoder::HeifImageDecoder(bool is_heic,
@@ -150,21 +162,45 @@ void HeifImageDecoder::DecodeSize() {
   limits->max_total_memory = kMaxCodecMemory;
 
   source->bytes = data_->GetAsSkData();
-  heif_image_handle* handle = nullptr;
   if (!source->bytes ||
       heif_context_read_from_memory_without_copy(
           source->context.get(), source->bytes->data(), source->bytes->size(),
           nullptr)
-              .code != heif_error_Ok ||
-      heif_context_get_primary_image_handle(source->context.get(), &handle)
               .code != heif_error_Ok) {
     SetFailed();
     return;
   }
-  source->handle.reset(handle);
-
-  const int width = heif_image_handle_get_width(handle);
-  const int height = heif_image_handle_get_height(handle);
+  heif_image_handle* handle = nullptr;
+  const heif_error primary =
+      heif_context_get_primary_image_handle(source->context.get(), &handle);
+  int width;
+  int height;
+  if (primary.code == heif_error_Ok) {
+    source->handle.reset(handle);
+    width = heif_image_handle_get_width(handle);
+    height = heif_image_handle_get_height(handle);
+  } else {
+    if (primary.subcode != heif_suberror_No_or_invalid_primary_item) {
+      SetFailed();
+      return;
+    }
+    // A sequence-only HEIF stores its pictures in a track. Use the first
+    // frame of the picture track for a static capture.
+    source->track.reset(heif_context_get_track(source->context.get(), 0));
+    uint16_t track_width = 0;
+    uint16_t track_height = 0;
+    if (!source->track ||
+        heif_track_get_track_handler_type(source->track.get()) !=
+            heif_track_type_image_sequence ||
+        heif_track_get_image_resolution(source->track.get(), &track_width,
+                                        &track_height)
+                .code != heif_error_Ok) {
+      SetFailed();
+      return;
+    }
+    width = track_width;
+    height = track_height;
+  }
   if (width <= 0 || height <= 0 ||
       uint64_t{static_cast<unsigned>(width)} * static_cast<unsigned>(height) >
           std::min(kMaxPixels, GetMaxDecodedBytes() / kRgbaBytesPerPixel)) {
@@ -175,7 +211,7 @@ void HeifImageDecoder::DecodeSize() {
     return;
   }
 
-  if (!IgnoresColorSpace()) {
+  if (handle && !IgnoresColorSpace()) {
     const size_t profile_size =
         heif_image_handle_get_raw_color_profile_size(handle);
     if (profile_size && profile_size <= kMaxColorProfileBytes) {
@@ -215,9 +251,15 @@ void HeifImageDecoder::Decode(wtf_size_t index) {
   options->output_image_nclx_profile_passthrough = HasEmbeddedColorProfile();
 
   heif_image* decoded = nullptr;
-  const heif_error result = heif_decode_image(
-      source_->handle.get(), &decoded, heif_colorspace_RGB,
-      heif_chroma_interleaved_RGBA, options.get());
+  options->ignore_sequence_editlist = true;
+  const heif_error result =
+      source_->track ? heif_track_decode_next_image(
+                           source_->track.get(), &decoded, heif_colorspace_RGB,
+                           heif_chroma_interleaved_RGBA, options.get())
+                     : heif_decode_image(source_->handle.get(), &decoded,
+                                         heif_colorspace_RGB,
+                                         heif_chroma_interleaved_RGBA,
+                                         options.get());
   std::unique_ptr<heif_image, decltype(&heif_image_release)> image(
       decoded, heif_image_release);
   if (result.code != heif_error_Ok || !image) {
@@ -242,7 +284,8 @@ void HeifImageDecoder::Decode(wtf_size_t index) {
   }
 
   const bool has_alpha =
-      heif_image_handle_has_alpha_channel(source_->handle.get());
+      source_->track ? heif_track_has_alpha_channel(source_->track.get())
+                     : heif_image_handle_has_alpha_channel(source_->handle.get());
   SkAlphaType alpha = kOpaque_SkAlphaType;
   if (has_alpha) {
     alpha = heif_image_is_premultiplied_alpha(image.get())

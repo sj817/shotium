@@ -8,13 +8,13 @@ import {createHash} from 'node:crypto';
 import {existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {pathToFileURL} from 'node:url';
 import {cac} from 'cac';
 import {execa} from 'execa';
 import {globSync} from 'tinyglobby';
 import {packageName} from '../../apps/typescript/src/lib/platform.ts';
+import {heifFixtureHtml} from '../lib/heif-fixture.ts';
 import {decodePng, pixel} from '../lib/png.ts';
-import {heifRuntimeFiles} from '../lib/release-artifacts.ts';
+import {heifRuntimeFiles, type NativeOS} from '../lib/release-artifacts.ts';
 import {exeName, resolve} from '../lib/repo.ts';
 
 async function main(platformDirectory: string, cli: string, requireHeif: boolean): Promise<void> {
@@ -31,13 +31,14 @@ async function main(platformDirectory: string, cli: string, requireHeif: boolean
   const packageIdentity = packageName();
   assert.ok(packageIdentity, `unsupported delivery platform ${process.platform}-${process.arch}`);
   const platformPath = path.join(temporary, 'node_modules', ...packageIdentity.split('/'));
-  const bundledHeif = heifRuntimeFiles.filter(file => existsSync(path.join(platformPath, file)));
-  if (requireHeif || bundledHeif.length) {
-    assert.equal(process.platform, 'win32', 'the HEIF DLLs require Windows');
-    assert.deepEqual(bundledHeif, heifRuntimeFiles);
-  }
-  const expectedLibraries = bundledHeif.filter(file => file.endsWith('.dll'));
-  assert.deepEqual(globSync(['**/*.dll', '**/*.so', '**/*.dylib'], {cwd: platformPath}).sort(), expectedLibraries,
+  const hostPlatforms: Partial<Record<NodeJS.Platform, NativeOS>> = {win32: 'win', linux: 'linux', darwin: 'mac'};
+  const host = hostPlatforms[process.platform];
+  assert.ok(host, `unsupported HEIF platform ${process.platform}`);
+  const runtime = heifRuntimeFiles[host];
+  const bundledHeif = runtime.filter(file => existsSync(path.join(platformPath, file)));
+  if (requireHeif || bundledHeif.length) assert.deepEqual(bundledHeif, runtime);
+  const expectedLibraries = bundledHeif.filter(file => file !== 'HEIF-NOTICES.txt').sort();
+  assert.deepEqual(globSync(['**/*.dll', '**/*.so', '**/*.so.*', '**/*.dylib'], {cwd: platformPath}).sort(), expectedLibraries,
       'npm platform package must only carry its runtime libraries');
   assert.ok(!existsSync(path.join(platformPath, exeName)), 'npm platform package must not carry the CLI executable');
   const source = `
@@ -55,7 +56,7 @@ async function main(platformDirectory: string, cli: string, requireHeif: boolean
       const tiles = await shot.screenshotTiles({file: process.env.SHOT_FIXTURE, allowFileAccess: true, viewport: {width:720,height:380}, tile: {height:300}});
       assert.equal(tiles.tiles.length, 2);
       if (process.env.SHOT_HEIF_FIXTURE) {
-        const heif = await shot.screenshot({file: process.env.SHOT_HEIF_FIXTURE, allowFileAccess: true, omitBackground: true, viewport: {width:32,height:24}});
+        const heif = await shot.screenshot({file: process.env.SHOT_HEIF_FIXTURE, allowFileAccess: true, omitBackground: true, viewport: {width:64,height:24}});
         assert.equal(hash(heif.image), process.env.SHOT_HEIF_EXPECTED);
       }
       await shot.stop();
@@ -69,16 +70,18 @@ async function main(platformDirectory: string, cli: string, requireHeif: boolean
   await execa(resolve(cli), ['--file', fixture, '--width', '720', '--height', '380', '-o', cliPng]);
   const heifEnv: Record<string, string> = {};
   if (bundledHeif.length) {
-    const original = pathToFileURL(resolve('shot/testdata/heif-smoke.heic')).href;
     const heifFixture = path.join(temporary, 'heif.html');
     const heifPng = path.join(output, 'heif.png');
-    writeFileSync(heifFixture, `<!doctype html><style>body{margin:0}img{display:block}</style><img src="${original}">`);
-    await execa(resolve(cli), ['--file', heifFixture, '--width', '32', '--height', '24', '--omit-background', '-o', heifPng]);
+    writeFileSync(heifFixture, heifFixtureHtml());
+    await execa(resolve(cli), ['--file', heifFixture, '--width', '64', '--height', '24', '--omit-background', '-o', heifPng]);
     const bytes = readFileSync(heifPng);
     const image = decodePng(bytes);
     const [red, green, , opaque] = pixel(image, 6, 12);
     const [rightRed, , blue, transparent] = pixel(image, 26, 12);
     assert.ok(red > green && opaque === 255 && blue > rightRed && transparent === 128, 'CLI must render both HEIC color blocks and their alpha');
+    // The synthetic sequence has a red first frame and a blue second frame.
+    const [sequenceRed, , sequenceBlue, sequenceAlpha] = pixel(image, 48, 12);
+    assert.ok(sequenceRed > 200 && sequenceBlue < 40 && sequenceAlpha === 255, 'CLI must render the first frame of a HEIF sequence');
     heifEnv.SHOT_HEIF_FIXTURE = heifFixture;
     heifEnv.SHOT_HEIF_EXPECTED = createHash('sha256').update(bytes).digest('hex');
   }
@@ -89,7 +92,7 @@ async function main(platformDirectory: string, cli: string, requireHeif: boolean
   const report = {platform: process.platform, arch: process.arch, package: packageIdentity, directory: temporary, ...JSON.parse(result.stdout)};
   writeFileSync(path.join(output, 'report.json'), JSON.stringify(report, null, 2) + '\n');
   console.log('PASS clean npm delivery: capture, tiles, no CLI, no C ABI library');
-  if (bundledHeif.length) console.log('PASS Windows HEIC decoding and transparency from the packaged addon');
+  if (bundledHeif.length) console.log('PASS HEIC color and alpha and HEIF sequence first frame from the packaged addon');
 }
 const cli = cac('pnpm verify:delivery');
 cli.command('', 'verify clean npm installation from local tarballs')

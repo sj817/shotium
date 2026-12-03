@@ -20,7 +20,11 @@ export const releaseArchives = [
 // attachment.
 export type NativeKind = 'cli' | 'c-abi' | 'node';
 export type NativeOS = 'win' | 'linux' | 'mac';
-export const heifRuntimeFiles = ['HEIF-NOTICES.txt', 'heif.dll', 'libde265.dll'] as const;
+export const heifRuntimeFiles: Record<NativeOS, readonly string[]> = {
+  win: ['HEIF-NOTICES.txt', 'heif.dll', 'libde265.dll'],
+  linux: ['HEIF-NOTICES.txt', 'libde265.so.0', 'libheif.so.1'],
+  mac: ['HEIF-NOTICES.txt', 'libde265.0.dylib', 'libheif.1.dylib'],
+};
 
 export function heifBuildEnabled(build: string): boolean {
   try {
@@ -52,7 +56,7 @@ export async function stageNativeDelivery(options: {
     'C_ABI.md': 'apps/c-abi/README.md', 'C_ABI.zh.md': 'apps/c-abi/README.zh.md',
   };
   const files = nativeFiles(options.kind, options.os);
-  if (options.os === 'win' && heifBuildEnabled(options.build)) files.push(...heifRuntimeFiles);
+  if (heifBuildEnabled(options.build)) files.push(...heifRuntimeFiles[options.os]);
   const inputs = files.map(name => ({name, source: docs[name] ? path.join(source, docs[name]) : path.join(options.build, name)}));
   for (const input of inputs) {
     const info = await stat(input.source).catch(() => undefined);
@@ -127,7 +131,7 @@ export async function verifyNativeDelivery(kind: NativeKind, os: NativeOS, direc
   const entries = await readdir(directory, {withFileTypes: true});
   const files = entries.map(entry => entry.name).sort();
   const expected = nativeFiles(kind, os);
-  if (os === 'win' && heifRuntimeFiles.some(file => files.includes(file))) expected.push(...heifRuntimeFiles);
+  if (heifRuntimeFiles[os].some(file => files.includes(file))) expected.push(...heifRuntimeFiles[os]);
   if (entries.some(entry => !entry.isFile()) ||
       files.join('\n') !== expected.sort().join('\n')) {
     throw new Error('unexpected ' + kind + ' delivery contents: ' + directory);

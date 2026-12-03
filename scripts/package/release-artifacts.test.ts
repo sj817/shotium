@@ -88,21 +88,24 @@ test('missing native input and a nonempty stage fail without merging a delivery'
   await assert.rejects(stageNativeDelivery({...fixture, kind: 'cli', os: 'win', dest: dest + '-new'}), /missing.*shotium.exe/);
 });
 
-test('a Windows HEIF build ships the two DLLs and their notices as a group', async t => {
+test('a HEIF build ships both codec libraries and their notices as a group', async t => {
   const directory = await temporary(t);
   const fixture = await nativeFixture(directory);
   const flagsDir = path.join(fixture.build, 'gen/build');
   const flags = path.join(flagsDir, 'shot_heif_buildflags.h');
   await mkdir(flagsDir, {recursive: true});
   await writeFile(flags, '#define BUILDFLAG_INTERNAL_ENABLE_SHOT_HEIF() (1)\n');
-  for (const file of heifRuntimeFiles) await writeFile(path.join(fixture.build, file), file);
-  for (const kind of ['cli', 'c-abi', 'node'] as const) {
-    const dest = path.join(directory, kind);
-    await stageNativeDelivery({...fixture, kind, os: 'win', dest});
-    const files = await verifyNativeDelivery(kind, 'win', dest);
-    assert.deepEqual(files.filter(file => heifRuntimeFiles.some(runtime => runtime === file)), heifRuntimeFiles);
-    await rm(path.join(dest, 'libde265.dll'));
-    await assert.rejects(verifyNativeDelivery(kind, 'win', dest), /unexpected.*delivery contents/);
+  for (const os of ['win', 'linux', 'mac'] as const) {
+    const runtime = heifRuntimeFiles[os];
+    for (const file of runtime) await writeFile(path.join(fixture.build, file), file);
+    for (const kind of ['cli', 'c-abi', 'node'] as const) {
+      const dest = path.join(directory, os, kind);
+      await stageNativeDelivery({...fixture, kind, os, dest});
+      const files = await verifyNativeDelivery(kind, os, dest);
+      assert.deepEqual(files.filter(file => runtime.includes(file)), runtime);
+      await rm(path.join(dest, runtime[1]!));
+      await assert.rejects(verifyNativeDelivery(kind, os, dest), /unexpected.*delivery contents/);
+    }
   }
   await writeFile(flags, '#define BUILDFLAG_INTERNAL_ENABLE_SHOT_HEIF() (0)\n');
   const disabled = path.join(directory, 'disabled');

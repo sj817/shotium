@@ -29,7 +29,9 @@ pnpm package:node --os linux --dest "out/ffi-native/shotium-node-$PLATFORM" --ch
 sh scripts/ci/check-linux-deps.sh musl \
   "out/ffi-native/shotium-cli-$PLATFORM/shotium" \
   "out/ffi-native/shotium-c-abi-$PLATFORM/libshotium.so" \
-  "out/ffi-native/shotium-node-$PLATFORM/shotium.node"
+  "out/ffi-native/shotium-node-$PLATFORM/shotium.node" \
+  "out/ffi-native/shotium-cli-$PLATFORM/libheif.so.1" \
+  "out/ffi-native/shotium-cli-$PLATFORM/libde265.so.0"
 pnpm package:platform \
   --from-archive "out/ffi-archive/shotium-node-$PLATFORM.7z" \
   --os linux --arch "$cpu" --libc musl --dest out/ffi-npm-stage \
@@ -48,8 +50,8 @@ for language in go python rust csharp java; do
     --cli "$cli" \
     --library-dir "out/ffi-native/shotium-c-abi-$PLATFORM" \
     --source-dir "out/language-sources/shotium-example-$language" \
-    --languages "$language" \
+    --require-heif --languages "$language" \
     --output "out/ffi-check/$language"
 done
-pnpm verify:delivery --platform-dir out/ffi-npm --cli "$cli"
+pnpm verify:delivery --platform-dir out/ffi-npm --cli "$cli" --require-heif
 chmod -R a+rX out/ffi-check out/delivery-check

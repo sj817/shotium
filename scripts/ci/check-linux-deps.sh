@@ -35,18 +35,30 @@ for binary in "$@"; do
     esac
   fi
 
+  runpath=$("$readelf_bin" --dynamic "$binary" |
+    sed -n 's/.*(RUNPATH).*\[\([^]]*\)\].*/\1/p')
   unexpected=
   for dependency in $needed; do
     case "$libc:$dependency" in
+      *:libheif.so.1|*:libde265.so.0)
+        if [ ! -f "$(dirname "$binary")/$dependency" ]; then
+          echo "$binary is missing its bundled dependency: $dependency" >&2
+          exit 1
+        fi
+        case ":$runpath:" in
+          *':$ORIGIN:'*) ;;
+          *) echo "$binary does not search its own directory for $dependency" >&2; exit 1 ;;
+        esac
+        ;;
       glibc:libc.so.6|glibc:libm.so.6|glibc:libdl.so.2|glibc:libpthread.so.0|glibc:librt.so.1|glibc:libresolv.so.2|glibc:libutil.so.1|glibc:ld-linux-x86-64.so.2|glibc:ld-linux-aarch64.so.1) ;;
       musl:libc.musl-*.so.1|musl:ld-musl-*.so.1) ;;
       *) unexpected="$unexpected $dependency" ;;
     esac
   done
   if [ -n "$unexpected" ]; then
-    echo "$binary has non-libc runtime dependencies:$unexpected" >&2
+    echo "$binary has unexpected runtime dependencies:$unexpected" >&2
     exit 1
   fi
 done
 
-echo "PASS: only the selected libc runtime remains" | tee -a "$report"
+echo "PASS: only the selected libc and bundled HEIF libraries are required" | tee -a "$report"

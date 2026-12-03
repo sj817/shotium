@@ -7,6 +7,7 @@ import path from 'node:path';
 import {cac} from 'cac';
 import {execa} from 'execa';
 import {globSync} from 'tinyglobby';
+import {heifFixtureHtml} from '../lib/heif-fixture.ts';
 import {exeName, resolve} from '../lib/repo.ts';
 
 // The page every demo renders, at the viewport its README and the recorded CLI
@@ -22,6 +23,7 @@ interface Options {
   languages: string;
   maven: string;
   sourceDir?: string;
+  requireHeif?: boolean;
 }
 
 async function main(options: Options): Promise<void> {
@@ -46,6 +48,15 @@ async function main(options: Options): Promise<void> {
   await run(resolve(options.cli), ['--file', fixture, ...VIEWPORT, '-o', baseline]);
   const hash = (file: string) => createHash('sha256').update(readFileSync(file)).digest('hex');
   const expected = hash(baseline);
+  const heifFixture = path.join(fixtureDirectory, 'heif.html');
+  let expectedHeif: string | undefined;
+  if (options.requireHeif) {
+    assert.ok(existsSync(path.join(directory, 'HEIF-NOTICES.txt')), 'C ABI must include the HEIF runtime');
+    writeFileSync(heifFixture, heifFixtureHtml());
+    const heifBaseline = path.join(output, 'cli-heif.png');
+    await run(resolve(options.cli), ['--file', heifFixture, ...VIEWPORT, '-o', heifBaseline]);
+    expectedHeif = hash(heifBaseline);
+  }
   const results: {language: string; imageSha256: string; failureStats: boolean}[] = [];
   const languages = options.languages.split(',');
   if (options.sourceDir && languages.length !== 1) throw new Error('--source-dir applies to exactly one --languages entry');
@@ -106,6 +117,12 @@ async function main(options: Options): Promise<void> {
     const success = await run(command, captureArgs(fixture, png));
     assert.equal(hash(png), expected, `${language}: image differs from CLI`);
     assert.match(success.stdout, /"timing"/, `${language}: missing success stats`);
+    if (expectedHeif) {
+      const heifPng = path.join(output, `${language}-heif.png`);
+      await run(command, captureArgs(heifFixture, heifPng));
+      assert.equal(hash(heifPng), expectedHeif, `${language}: HEIF image differs from CLI`);
+      console.log(`PASS ${language}: HEIF rendering matches the CLI`);
+    }
     const failedOutput = path.join(output, `${language}-failure-${process.pid}.png`);
     const failure = await execa(command, captureArgs(path.join(fixtureDirectory, 'missing.html'), failedOutput), {timeout: 30000, reject: false});
     assert.notEqual(failure.exitCode, 0, `${language}: missing file succeeded`);
@@ -124,6 +141,7 @@ cli.command('', 'verify C ABI language demos; paths resolve against the reposito
     .option('--library-dir <dir>', 'extracted C ABI delivery or engine build', {default: 'out/Shot'})
     .option('--output <dir>', 'evidence directory', {default: 'out/ffi-check'})
     .option('--source-dir <dir>', 'one language demo directory, such as an extracted language 7z archive (default apps/<language>)')
+    .option('--require-heif', 'verify a static HEIC and the first frame of a HEIF sequence')
     .option('--languages <list>', 'comma-separated language list', {default: 'python,go,rust,csharp,java'})
     .option('--maven <command>', 'Maven executable', {default: process.platform === 'win32' ? 'mvn.cmd' : 'mvn'})
     .action(async (options: Options) => {

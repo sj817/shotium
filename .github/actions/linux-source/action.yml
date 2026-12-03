@@ -299,6 +299,17 @@ runs:
       working-directory: src
       run: pnpm build:node-sdk
 
+    - name: download the target HEIF SDK
+      uses: actions/download-artifact@v8
+      with:
+        name: heif-sdk-${{ inputs.platform }}
+        path: src/out/heif-sdk
+
+    - name: install the target HEIF SDK
+      shell: bash
+      working-directory: src/out/heif-sdk
+      run: tar -xf sdk.tar
+
     - name: gn gen
       shell: bash
       working-directory: src
@@ -311,6 +322,7 @@ runs:
         {
           echo 'import("//build/args/shot-linux.gn")'
           echo 'target_cpu = "${{ inputs.cpu }}"'
+          echo 'shot_heif_sdk_dir = "//out/heif-sdk/install"'
           if [ '${{ inputs.libc }}' = musl ]; then
             echo 'is_shot_musl = true'
             echo 'target_sysroot = "//out/musl-sysroot"'

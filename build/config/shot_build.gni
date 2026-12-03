@@ -11,8 +11,7 @@ declare_args() {
   # glibc so they can execute during a cross build.
   is_shot_musl = false
 
-  # Optional Windows SDK prefix containing libheif headers and import library
-  # plus the libheif and libde265 runtime DLLs.
+  # Optional target SDK prefix containing the HEIF headers and shared libraries.
   shot_heif_sdk_dir = ""
 }
 
@@ -26,7 +25,8 @@ assert(!is_shot_musl || (is_shot_build && target_os == "linux"),
        "is_shot_musl is valid only for a Linux Shot build")
 assert(!is_shot_musl_target_toolchain || is_shot_musl,
        "the musl target toolchain requires is_shot_musl")
-assert(shot_heif_sdk_dir == "" || (is_shot_build && target_os == "win"),
-       "shot_heif_sdk_dir is valid only for a Windows Shot build")
+assert(shot_heif_sdk_dir == "" ||
+           (is_shot_build && (is_win || is_mac || is_linux)),
+       "shot_heif_sdk_dir requires a desktop Shot build")
 
-enable_shot_heif = is_win && shot_heif_sdk_dir != ""
+enable_shot_heif = shot_heif_sdk_dir != "" && current_toolchain == default_toolchain
