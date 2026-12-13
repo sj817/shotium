@@ -156,7 +156,8 @@ async function main(addon: string, node: string): Promise<void> {
       timeout: 30000,
       reject: false,
     });
-    assert.equal(result.exitCode, 0, `${name}: ${result.timedOut ? 'timed out' : 'failed'}\n${result.stdout}\n${result.stderr}`);
+    const reason = result.timedOut ? 'timed out' : result.signal ?? 'failed';
+    assert.equal(result.exitCode, 0, `${name}: ${reason}\n${result.stdout}\n${result.stderr}`);
     assert.match(result.stdout, /completed/, name);
     console.log(`PASS ${name}`);
   }

@@ -637,25 +637,23 @@ napi_value Destroy(napi_env env, napi_callback_info info) {
   return Manage(env, info, 2);
 }
 
-void Cleanup(napi_async_cleanup_hook_handle hook, void* data) {
+void Cleanup(void* data) {
   auto* state = static_cast<Environment*>(data);
   {
     std::lock_guard lock(state->mutex);
     state->closing = true;
     napi_release_threadsafe_function(state->completion, napi_tsfn_abort);
   }
-  // Joining cannot require the JS loop: engine completions only enqueue
-  // nonblocking notifications. The async hook keeps state alive until joined.
-  std::thread([state, hook]() {
-    for (auto& worker : state->cache_threads) {
-      worker.thread.join();
-    }
-    if (state->engine) {
-      state->engine->Stop();
-    }
+  // Deliver drops completions once closing is set, so joining needs neither
+  // this mutex nor the JS loop. Finish on the environment thread: a detached
+  // cleanup thread could still be returning through the addon as Node exits.
+  for (auto& worker : state->cache_threads) {
+    worker.thread.join();
+  }
+  if (state->engine) {
+    state->engine->Stop();
     state->engine.reset();
-    napi_remove_async_cleanup_hook(hook);
-  }).detach();
+  }
 }
 void FinalizeEnvironment(napi_env, void* data, void*) {
   delete static_cast<Environment*>(data);
@@ -704,7 +702,7 @@ napi_value Init(napi_env env, napi_value exports) {
   }
   // Must be registered after the TSFN: Node invokes cleanup hooks in reverse
   // order, including when a Worker terminates while rendering is in flight.
-  if (!Check(env, napi_add_async_cleanup_hook(env, Cleanup, owned, nullptr))) {
+  if (!Check(env, napi_add_env_cleanup_hook(env, Cleanup, owned))) {
     return nullptr;
   }
   return exports;
