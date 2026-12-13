@@ -281,12 +281,20 @@ private:
 }  // namespace
 
 const SkMipmap* SkMipmapCache::FindAndRef(const SkBitmapCacheDesc& desc,
-                                          SkResourceCache* localCache) {
+                                          SkResourceCache* localCache, int levels) {
     MipMapKey key(desc);
     const SkMipmap* result;
 
     if (!CHECK_LOCAL(localCache, find, Find, key, MipMapRec::Finder, &result)) {
-        result = nullptr;
+        return nullptr;
+    }
+    // A later draw can request a smaller scale. Let AddAndRef replace this
+    // entry with a longer chain. Current samplers hold their own references.
+    const int built = result->countLevels();
+    if ((levels <= 0 || levels > built) &&
+        built < SkMipmap::ComputeLevelCount(desc.fSubset.width(), desc.fSubset.height())) {
+        result->unref();
+        return nullptr;
     }
     return result;
 }
@@ -296,17 +304,36 @@ static SkResourceCache::DiscardableFactory get_fact(SkResourceCache* localCache)
                       : SkResourceCache::GetDiscardableFactory();
 }
 
-const SkMipmap* SkMipmapCache::AddAndRef(const SkImage_Base* image, SkResourceCache* localCache) {
+const SkMipmap* SkMipmapCache::AddAndRef(const SkImage_Base* image, SkResourceCache* localCache,
+                                         int levels) {
     SkBitmap src;
-    if (!image->getROPixels(&src)) {
+    SkPixmap pixels;
+    if (!image->getROPixels(&src) || !src.peekPixels(&pixels)) {
         return nullptr;
     }
 
-    SkMipmap* mipmap = SkMipmap::Build(src, get_fact(localCache));
-    if (mipmap) {
-        MipMapRec* rec = new MipMapRec(SkBitmapCacheDesc::Make(image), mipmap);
-        CHECK_LOCAL(localCache, add, Add, rec);
-        image->notifyAddedToRasterCache();
+    const SkBitmapCacheDesc desc = SkBitmapCacheDesc::Make(image);
+    auto build = [&](int limit) -> const SkMipmap* {
+        SkMipmap* mipmap = SkMipmap::Build(pixels, get_fact(localCache), true, limit);
+        if (mipmap) {
+            MipMapRec* rec = new MipMapRec(desc, mipmap);
+            CHECK_LOCAL(localCache, add, Add, rec);
+            image->notifyAddedToRasterCache();
+        }
+        return mipmap;
+    };
+
+    // Workers drawing different strips can all miss the same large pyramid.
+    // Fetch pixels first: lazy image generation may itself need to draw.
+    if (localCache || src.computeByteSize() < (256u << 10)) {
+        return build(0);
     }
-    return mipmap;
+    // A collision can only delay another build. Always look up the complete
+    // key again under the lock, including after discardable storage is purged.
+    static SkMutex locks[32];
+    SkAutoMutexExclusive lock(locks[(desc.fImageID >> 1) & 31u]);
+    if (const auto* hit = FindAndRef(desc, nullptr, levels)) {
+        return hit;
+    }
+    return build(levels);
 }

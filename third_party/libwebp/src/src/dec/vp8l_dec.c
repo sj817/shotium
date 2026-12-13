@@ -38,6 +38,9 @@
 WEBP_ASSUME_UNSAFE_INDEXABLE_ABI
 
 #define NUM_ARGB_CACHE_ROWS 16
+#if NUM_ARGB_CACHE_ROWS > WEBP_OUTPUT_BATCH_ROWS
+#error "Lossless output must fit the row buffer"
+#endif
 
 static const int kCodeLengthLiterals = 16;
 static const int kCodeLengthRepeatCode = 16;
@@ -513,6 +516,11 @@ int ReadHuffmanCodesHelper(int color_cache_bits, int num_htree_groups,
         if (size == 0) {
           goto Error;
         }
+        if (j == DIST) {
+          int k = NUM_DISTANCE_CODES - 1;
+          while (k > dec->hdr.max_distance_symbol && !code_lengths[k]) --k;
+          dec->hdr.max_distance_symbol = k;
+        }
         if (is_trivial_literal && kLiteralMap[j] == 1) {
           is_trivial_literal = (htrees[j]->bits == 0);
         }
@@ -872,7 +880,8 @@ static void ApplyInverseTransforms(VP8LDecoder* const dec, int start_row,
 // last call.
 static void ProcessRows(VP8LDecoder* const dec, int row,
                         int wait_for_biggest_batch) {
-  const uint32_t* const rows = dec->pixels + dec->width * dec->last_row;
+  const uint32_t* const rows =
+      dec->pixels + (dec->width * dec->last_row - dec->window_start);
   int num_rows;
 
   // In case of YUV conversion and if we do not need to get to the last row.
@@ -899,8 +908,27 @@ static void ProcessRows(VP8LDecoder* const dec, int row,
   assert(num_rows <= NUM_ARGB_CACHE_ROWS);
   if (num_rows > 0) {  // Emit output.
     VP8Io* const io = dec->io;
+    const WebPDecParams* const params = (const WebPDecParams*)io->opaque;
     uint8_t* rows_data = (uint8_t*)dec->argb_cache;
     const int in_stride = io->width * sizeof(uint32_t);  // in unit of RGBA
+    if (WebPUseNativeLosslessRows(params)) {
+      const WebPRowOutput* const batch = params->rows;
+      const int premultiply = dec->output->colorspace == MODE_bgrA;
+      const uint8_t* pixels = (const uint8_t*)rows;
+      // Leave LZ history intact. Prediction saves its top row separately
+      // before the transform cache is used for premultiplied output.
+      if (dec->next_transform != 0 || premultiply) {
+        ApplyInverseTransforms(dec, dec->last_row, num_rows, rows);
+        if (premultiply) {
+          WebPApplyAlphaMultiply(rows_data, 0, io->width, num_rows, in_stride);
+        }
+        pixels = rows_data;
+      }
+      batch->put(batch->context, pixels, io->width, num_rows);
+      dec->last_out_row += num_rows;
+      dec->last_row = row;
+      return;
+    }
     ApplyInverseTransforms(dec, dec->last_row, num_rows, rows);
     if (!SetCropWindow(io, dec->last_row, row, &rows_data, in_stride)) {
       // Nothing to output (this time).
@@ -908,8 +936,9 @@ static void ProcessRows(VP8LDecoder* const dec, int row,
       const WebPDecBuffer* const output = dec->output;
       if (WebPIsRGBMode(output->colorspace)) {  // convert to RGBA
         const WebPRGBABuffer* const buf = &output->u.RGBA;
-        uint8_t* const rgba =
-            buf->rgba + (ptrdiff_t)dec->last_out_row * buf->stride;
+        const WebPRowOutput* const batch = params->rows;
+        const int y = batch != NULL ? 0 : dec->last_out_row;
+        uint8_t* const rgba = buf->rgba + (ptrdiff_t)y * buf->stride;
         const int num_rows_out =
 #if !defined(WEBP_REDUCE_SIZE)
             io->use_scaling ? EmitRescaledRowsRGBA(dec, rows_data, in_stride,
@@ -918,6 +947,9 @@ static void ProcessRows(VP8LDecoder* const dec, int row,
 #endif  // WEBP_REDUCE_SIZE
                             EmitRows(output->colorspace, rows_data, in_stride,
                                      io->mb_w, io->mb_h, rgba, buf->stride);
+        if (batch != NULL && num_rows_out > 0) {
+          batch->put(batch->context, rgba, io->mb_w, num_rows_out);
+        }
         // Update 'last_out_row'.
         dec->last_out_row += num_rows_out;
       } else {  // convert to YUVA
@@ -927,7 +959,10 @@ static void ProcessRows(VP8LDecoder* const dec, int row,
                 : EmitRowsYUVA(rows_data, io, in_stride,
                                dec->accumulated_rgb_pixels, dec);
       }
-      assert(dec->last_out_row <= output->height);
+      assert(dec->last_out_row <=
+             (((const WebPDecParams*)io->opaque)->rows != NULL
+                  ? io->height
+                  : output->height));
     }
   }
 
@@ -980,8 +1015,10 @@ static void ExtractPalettedAlphaRows(VP8LDecoder* const dec, int last_row) {
   if (last_row > first_row) {
     // Special method for paletted alpha data. We only process the cropped area.
     const int width = dec->io->width;
-    uint8_t* out = alph_dec->output + width * first_row;
-    const uint8_t* const in = (uint8_t*)dec->pixels + dec->width * first_row;
+    uint8_t* out = alph_dec->output +
+                   width * (first_row - alph_dec->output_start);
+    const uint8_t* const in =
+        (uint8_t*)dec->pixels + (dec->width * first_row - dec->window_start);
     VP8LTransform* const transform = &dec->transforms[0];
     assert(dec->next_transform == 1);
     assert(transform->type == COLOR_INDEXING_TRANSFORM);
@@ -1113,6 +1150,50 @@ static WEBP_INLINE void CopyBlock32b(uint32_t* const dst, int dist,
 
 //------------------------------------------------------------------------------
 
+// With 40 distance prefixes GetCopyDistance() yields at most 2^20.
+// The short 2D codes refer to nearby rows and even 16 rows of maximum
+// width fit. The 24 length prefixes can copy up to 4096 pixels at once.
+#if NUM_DISTANCE_CODES != 40 || NUM_LENGTH_CODES != 24
+#error "Update the lossless history and copy limits"
+#endif
+#define MAX_COPY_PIXELS (1 << 12)
+
+// Positions outside the decode loop remain absolute. Only pointers into
+// pixels are relative to window_start.
+typedef struct {
+  int end;
+  int stop;
+} PixelWindow;
+
+static PixelWindow WindowBounds(const VP8LDecoder* dec, int width, int height,
+                                int last_row) {
+  const int window = dec->window_size;
+  const int capacity = 2 * window + MAX_COPY_PIXELS;
+  PixelWindow bounds;
+  bounds.end = width * height - dec->window_start;
+  bounds.stop = width * last_row - dec->window_start;
+  if (window != 0 && bounds.end > capacity) {
+    // Leave space for a copy which crosses the slide point.
+    bounds.end = capacity;
+    if (bounds.stop > 2 * window) bounds.stop = 2 * window;
+  }
+  return bounds;
+}
+
+static int SlideWindow(VP8LDecoder* dec, int pixels, size_t bytes_per_pixel) {
+  const int window = dec->window_size;
+  uint8_t* const buffer = (uint8_t*)dec->pixels;
+  // Pending transforms must not refer to the half we are discarding.
+  if (pixels < 2 * window ||
+      dec->width * dec->last_row < dec->window_start + window) {
+    return 0;
+  }
+  WEBP_UNSAFE_MEMMOVE(buffer, buffer + window * bytes_per_pixel,
+                      (pixels - window) * bytes_per_pixel);
+  dec->window_start += window;
+  return 1;
+}
+
 static int DecodeAlphaData(VP8LDecoder* const dec, uint8_t* const data,
                            int width, int height, int last_row) {
   int ok = 1;
@@ -1120,13 +1201,17 @@ static int DecodeAlphaData(VP8LDecoder* const dec, uint8_t* const data,
   int col = dec->last_pixel % width;
   VP8LBitReader* const br = &dec->br;
   VP8LMetadata* const hdr = &dec->hdr;
-  uint8_t* src = data + dec->last_pixel;
-  // End of data.
-  const uint8_t* const src_end = data + width * height;
-  // Last pixel to decode.
-  const uint8_t* const src_last = data + width * last_row;
+  const int window = dec->window_size;
+  uint8_t* src = data + (dec->last_pixel - dec->window_start);
+  const uint8_t *src_end, *src_last;
   const int len_code_limit = NUM_LITERAL_CODES + NUM_LENGTH_CODES;
   const int mask = hdr->huffman_mask;
+NextWindow:
+  {
+    const PixelWindow bounds = WindowBounds(dec, width, height, last_row);
+    src_end = data + bounds.end;
+    src_last = data + bounds.stop;
+  }
   assert(src <= src_end);
   assert(last_row <= height);
   assert(Is8bOptimizable(hdr));
@@ -1144,8 +1229,9 @@ static int DecodeAlphaData(VP8LDecoder* const dec, uint8_t* const data,
       const uint32_t block_size_left = mask + 1 - (col & mask);
       const uint32_t line_size_left = width - col;
       // End of the block if it is full, or end of the line.
-      block_end = src + (block_size_left < line_size_left ? block_size_left
-                                                          : line_size_left);
+      const uint32_t step =
+          block_size_left < line_size_left ? block_size_left : line_size_left;
+      block_end = step < (uint32_t)(src_last - src) ? src + step : src_last;
     }
     for (; !br->eos && src < block_end;) {
       int code;
@@ -1185,6 +1271,15 @@ static int DecodeAlphaData(VP8LDecoder* const dec, uint8_t* const data,
       }
     }
   }
+  if (window != 0 && src >= src_last &&
+      dec->window_start + (src - data) < width * last_row) {
+    if (!SlideWindow(dec, (int)(src - data), sizeof(*data))) {
+      ok = 0;
+      goto End;
+    }
+    src -= window;
+    goto NextWindow;
+  }
   // Process the remaining rows corresponding to last row-block.
   ExtractPalettedAlphaRows(dec, row > last_row ? last_row : row);
 
@@ -1194,7 +1289,7 @@ End:
     return VP8LSetError(
         dec, br->eos ? VP8_STATUS_SUSPENDED : VP8_STATUS_BITSTREAM_ERROR);
   }
-  dec->last_pixel = (int)(src - data);
+  dec->last_pixel = dec->window_start + (int)(src - data);
   return ok;
 }
 
@@ -1225,10 +1320,10 @@ static int DecodeImageData(VP8LDecoder* const dec, uint32_t* const data,
   int col = dec->last_pixel % width;
   VP8LBitReader* const br = &dec->br;
   VP8LMetadata* const hdr = &dec->hdr;
-  uint32_t* src = data + dec->last_pixel;
+  const int window = dec->window_size;
+  uint32_t* src = data + (dec->last_pixel - dec->window_start);
   uint32_t* last_cached = src;
-  uint32_t* const src_end = data + width * height;     // End of data
-  uint32_t* const src_last = data + width * last_row;  // Last pixel to decode
+  uint32_t *src_end, *src_last;
   const int len_code_limit = NUM_LITERAL_CODES + NUM_LENGTH_CODES;
   const int color_cache_limit = len_code_limit + hdr->color_cache_size;
   int next_sync_row = dec->incremental ? row : 1 << 24;
@@ -1236,8 +1331,16 @@ static int DecodeImageData(VP8LDecoder* const dec, uint32_t* const data,
       (hdr->color_cache_size > 0) ? &hdr->color_cache : NULL;
   const int mask = hdr->huffman_mask;
   const HTreeGroup* htree_group =
-      (src < src_last) ? GetHtreeGroupForPos(hdr, col, row) : NULL;
+      (dec->last_pixel < width * last_row)
+          ? GetHtreeGroupForPos(hdr, col, row)
+          : NULL;
   assert(dec->last_row < last_row);
+NextWindow:
+  {
+    const PixelWindow bounds = WindowBounds(dec, width, height, last_row);
+    src_end = data + bounds.end;
+    src_last = data + bounds.stop;
+  }
   assert(src_last <= src_end);
 
   while (src < src_last) {
@@ -1344,6 +1447,20 @@ static int DecodeImageData(VP8LDecoder* const dec, uint32_t* const data,
     }
   }
 
+  if (window != 0 && src >= src_last &&
+      dec->window_start + (src - data) < width * last_row) {
+    // Flush color-cache reads before moving their source pixels.
+    if (color_cache != NULL) {
+      while (last_cached < src) {
+        VP8LColorCacheInsert(color_cache, *last_cached++);
+      }
+    }
+    if (!SlideWindow(dec, (int)(src - data), sizeof(*data))) goto Error;
+    src -= window;
+    last_cached = src;
+    goto NextWindow;
+  }
+
   br->eos = VP8LIsEndOfStream(br);
   // In incremental decoding:
   // br->eos && src < src_last: if 'br' reached the end of the buffer and
@@ -1365,7 +1482,7 @@ static int DecodeImageData(VP8LDecoder* const dec, uint32_t* const data,
                    /*wait_for_biggest_batch=*/0);
     }
     dec->status = VP8_STATUS_OK;
-    dec->last_pixel = (int)(src - data);  // end-of-scan marker
+    dec->last_pixel = dec->window_start + (int)(src - data);
   } else {
     // if not incremental, and we are past the end of buffer (eos=1), then this
     // is a real bitstream error.
@@ -1509,6 +1626,7 @@ static void VP8LClear(VP8LDecoder* const dec) {
 
   WebPSafeFree(dec->pixels);
   dec->pixels = NULL;
+  dec->window_start = dec->window_size = 0;
   for (i = 0; i < dec->next_transform; ++i) {
     ClearTransform(&dec->transforms[i]);
   }
@@ -1626,8 +1744,25 @@ End:
 
 //------------------------------------------------------------------------------
 // Allocate internal buffers dec->pixels and dec->argb_cache.
-static int AllocateInternalBuffers32b(VP8LDecoder* const dec, int final_width) {
+static uint64_t PixelBufferSize(VP8LDecoder* const dec) {
   const uint64_t num_pixels = (uint64_t)dec->width * dec->height;
+  // Each pair of distance prefixes adds one bit. Keep enough rows for
+  // both 2D distances and the pending transform batch, and at least 64K
+  // pixels so narrow images do not move the buffer for every few lines.
+  const int distance = 1 << (1 + dec->hdr.max_distance_symbol / 2);
+  const int pending = NUM_ARGB_CACHE_ROWS * dec->width;
+  int window = distance > pending ? distance : pending;
+  if (window < 65536) window = 65536;
+  // An incremental decoder can roll back to an earlier checkpoint.
+  if (!dec->incremental && num_pixels > (uint64_t)2 * window + MAX_COPY_PIXELS) {
+    dec->window_size = window;
+    return 2 * window + MAX_COPY_PIXELS;
+  }
+  return num_pixels;
+}
+
+static int AllocateInternalBuffers32b(VP8LDecoder* const dec, int final_width) {
+  const uint64_t num_pixels = PixelBufferSize(dec);
   // Scratch buffer corresponding to top-prediction row for transforming the
   // first row in the row-blocks. Not needed for paletted alpha.
   const uint64_t cache_top_pixels = (uint16_t)final_width;
@@ -1660,7 +1795,7 @@ static int AllocateInternalBuffers32b(VP8LDecoder* const dec, int final_width) {
 }
 
 static int AllocateInternalBuffers8b(VP8LDecoder* const dec) {
-  const uint64_t total_num_pixels = (uint64_t)dec->width * dec->height;
+  const uint64_t total_num_pixels = PixelBufferSize(dec);
   dec->argb_cache = NULL;  // for soundness
   dec->pixels = (uint32_t*)WebPSafeMalloc(total_num_pixels, sizeof(uint8_t));
   if (dec->pixels == NULL) {
@@ -1676,7 +1811,8 @@ static void ExtractAlphaRows(VP8LDecoder* const dec, int last_row,
                              int wait_for_biggest_batch) {
   int cur_row = dec->last_row;
   int num_rows = last_row - cur_row;
-  const uint32_t* in = dec->pixels + dec->width * cur_row;
+  const uint32_t* in =
+      dec->pixels + (dec->width * cur_row - dec->window_start);
 
   if (wait_for_biggest_batch && last_row % NUM_ARGB_CACHE_ROWS != 0) {
     return;
@@ -1690,7 +1826,8 @@ static void ExtractAlphaRows(VP8LDecoder* const dec, int last_row,
     uint8_t* const output = alph_dec->output;
     const int width = dec->io->width;  // the final width (!= dec->width)
     const int cache_pixs = width * num_rows_to_process;
-    uint8_t* const dst = output + width * cur_row;
+    uint8_t* const dst =
+        output + width * (cur_row - alph_dec->output_start);
     const uint32_t* const src = dec->argb_cache;
     ApplyInverseTransforms(dec, cur_row, num_rows_to_process, in);
     WebPExtractGreen(src, dst, cache_pixs);

@@ -98,7 +98,8 @@ HeapVector<UnicodeRange> BuildUnicodeRangeVector(
     const CSSValue* unicode_range) {
   HeapVector<UnicodeRange> ranges;
   if (const auto* range_list = To<CSSValueList>(unicode_range)) {
-    unsigned num_ranges = range_list->length();
+    const unsigned num_ranges = range_list->length();
+    ranges.ReserveInitialCapacity(num_ranges);
     for (unsigned i = 0; i < num_ranges; i++) {
       const auto& range =
           To<cssvalue::CSSUnicodeRangeValue>(range_list->Item(i));

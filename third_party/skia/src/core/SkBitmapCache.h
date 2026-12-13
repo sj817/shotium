@@ -61,10 +61,12 @@ private:
 
 class SkMipmapCache {
 public:
+    // Default callers require the whole pyramid. A raster sampler can name
+    // the deepest level it needs (the base image is level zero).
     static const SkMipmap* FindAndRef(const SkBitmapCacheDesc&,
-                                      SkResourceCache* localCache = nullptr);
+                                      SkResourceCache* localCache = nullptr, int levels = 0);
     static const SkMipmap* AddAndRef(const SkImage_Base*,
-                                     SkResourceCache* localCache = nullptr);
+                                     SkResourceCache* localCache = nullptr, int levels = 0);
 };
 
 #endif

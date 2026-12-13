@@ -1144,12 +1144,21 @@ static inline uint32_t detect_supported_architectures() {
 //      #   error("Please amalgamate simdutf with UTF-16 support")
 //      #endif
 //
-#define SIMDUTF_FEATURE_DETECT_ENCODING 1
-#define SIMDUTF_FEATURE_ASCII 1
-#define SIMDUTF_FEATURE_LATIN1 1
+// Shotium selects a subset of the upstream amalgamation. This block must
+// agree between the implementation and every client (virtual methods).
+#if defined(SIMDUTF_SHOT_SUBSET)
+  #define SIMDUTF_FEATURE_DETECT_ENCODING 0
+  #define SIMDUTF_FEATURE_ASCII 0
+  #define SIMDUTF_FEATURE_LATIN1 0
+  #define SIMDUTF_FEATURE_UTF32 0
+#else
+  #define SIMDUTF_FEATURE_DETECT_ENCODING 1
+  #define SIMDUTF_FEATURE_ASCII 1
+  #define SIMDUTF_FEATURE_LATIN1 1
+  #define SIMDUTF_FEATURE_UTF32 1
+#endif
 #define SIMDUTF_FEATURE_UTF8 1
 #define SIMDUTF_FEATURE_UTF16 1
-#define SIMDUTF_FEATURE_UTF32 1
 #define SIMDUTF_FEATURE_BASE64 1
 
 namespace simdutf {

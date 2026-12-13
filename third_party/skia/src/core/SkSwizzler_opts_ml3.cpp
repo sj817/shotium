@@ -29,6 +29,8 @@
 namespace SkOpts {
     void Init_Swizzler_ml3() {
         RGBA_to_BGRA          = ml3::RGBA_to_BGRA;
+        rgbA_to_RGBA          = ml3::rgbA_to_RGBA;
+        rgbA_to_BGRA          = ml3::rgbA_to_BGRA;
         RGBA_to_rgbA          = ml3::RGBA_to_rgbA;
         RGBA_to_bgrA          = ml3::RGBA_to_bgrA;
         gray_to_RGB1          = ml3::gray_to_RGB1;

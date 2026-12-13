@@ -54,7 +54,10 @@ class CC_PAINT_EXPORT DisplayItemList
       const ScrollOffsetMap* raster_inducing_scroll_offsets = nullptr) const;
   void Raster(SkCanvas* canvas, const PlaybackParams& params) const;
   std::vector<size_t> OffsetsOfOpsToRaster(SkCanvas* canvas) const;
-
+  // Reuse the result of OffsetsOfOpsToRaster for the same canvas and clip.
+  void RasterWithOffsets(SkCanvas* canvas,
+                         const PlaybackParams& params,
+                         const std::vector<size_t>& offsets) const;
 
   // Returns the approximate total area covered by |DrawTextBlobOp|s
   // intersecting |rect|, used for statistics purpose.

@@ -16,6 +16,7 @@
 #include "include/private/SkAssert.h"
 #include "src/core/SkNextID.h"
 #include "src/image/SkImage_Base.h"
+#include "src/image/SkImage_Raster.h"
 #include "src/shaders/SkImageShader.h"
 
 SkSpecialImage::SkSpecialImage(const SkIRect& subset,
@@ -107,7 +108,19 @@ public:
             // account for that in the local matrix used when sampling.
             SkMatrix subsetOrigin = SkMatrix::Translate(-this->subset().topLeft());
             subsetOrigin.postConcat(lm);
-            return fBitmap.makeShader(tileMode, tileMode, sampling, subsetOrigin);
+            // The filter consumes this shader synchronously, while the device
+            // stays read-only. Share the snapSpecial() pixels just as
+            // Draw::drawBitmap does, instead of copying the entire mutable
+            // device for each transformed backdrop. Mipmaps can outlive it.
+            if (sampling.mipmap != SkMipmapMode::kNone) {
+                return fBitmap.makeShader(tileMode, tileMode, sampling, subsetOrigin);
+            }
+            if (!subsetOrigin.invert()) {
+                return nullptr;
+            }
+            return SkImageShader::Make(
+                    SkImage_Raster::MakeFromBitmap(fBitmap, SkCopyPixelsMode::kNever),
+                    tileMode, tileMode, sampling, &subsetOrigin);
         }
     }
 

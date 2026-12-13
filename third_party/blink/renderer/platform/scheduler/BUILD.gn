@@ -9,6 +9,7 @@ if (is_android) {
 }
 
 blink_platform_sources("scheduler") {
+  configs += [ "//build/config/compiler:shot_compact" ]
   sources = [
     "common/auto_advancing_virtual_time_domain.cc",
     "common/auto_advancing_virtual_time_domain.h",

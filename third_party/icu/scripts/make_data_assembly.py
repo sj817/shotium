@@ -1,4 +1,4 @@
-#!/usr/bin/python2
+#!/usr/bin/env python3
 
 # Copyright 2016 The Chromium Authors. All rights reserved.
 # Use of this source code is governed by a BSD-style license that can be
@@ -6,9 +6,69 @@
 
 import binascii
 import optparse
+import os
+from pathlib import Path
+import struct
+import subprocess
 import sys
+import tempfile
+
+
+def pack_shot_data(data, brotli):
+  """Keep the offset TOC searchable; independently compress large entries."""
+  if len(data) < 32 or data[8] or data[12:16] != b'CmnD' or data[16] != 1:
+    raise ValueError('Expected little-endian ICU offset data')
+  base, = struct.unpack_from('<H', data)
+  if base < 24 or base + 4 > len(data):
+    raise ValueError('Invalid ICU data header')
+  count, = struct.unpack_from('<I', data, base)
+  toc_end = base + 4 + count * 8
+  if not count or toc_end > len(data):
+    raise ValueError('Invalid ICU table of contents')
+  offsets = [base + struct.unpack_from('<I', data, base + 8 + 8 * i)[0]
+             for i in range(count)] + [len(data)]
+  entries = list(zip(offsets, offsets[1:]))
+  for start, end in entries:
+    if not toc_end <= start < end <= len(data) or start % 16:
+      raise ValueError('Invalid ICU data offsets')
+
+  # A single invocation for the package keeps process startup off the
+  # per-table path. Use short names even in a deeply nested checkout.
+  # ICU reports an unknown length for the last entry. Leave it as is.
+  with tempfile.TemporaryDirectory() as tmp:
+    files = {}
+    for i, (start, end) in enumerate(entries[:-1]):
+      if end - start >= 4096 and len(files) < 256:
+        files[i] = Path(tmp) / str(i)
+        files[i].write_bytes(data[start:end])
+    if files:
+      names = [path.name for path in files.values()]
+      subprocess.check_call([brotli, '-n'] + names, cwd=tmp)
+      subprocess.check_call([brotli, '-d', '-n', '-f'] +
+                            [name + '.br' for name in names], cwd=tmp)
+    out = bytearray(data[:offsets[0]])
+    slot = 0
+    for i, (start, end) in enumerate(entries):
+      struct.pack_into('<I', out, base + 8 + 8 * i, len(out) - base)
+      raw = data[start:end]
+      if i in files:
+        if files[i].read_bytes() != raw:
+          raise ValueError('Brotli round trip failed for ICU table %d' % i)
+        compressed = files[i].with_suffix('.br').read_bytes()
+        if len(compressed) + 32 < len(raw):
+          # udata.cpp consumes the tag, cache index and two sizes.
+          out.extend(struct.pack('<3sBII', b'SB1', slot, len(raw), len(compressed)))
+          out.extend(compressed)
+          out.extend(b'\xaa' * (-len(out) % 16))
+          slot += 1
+          continue
+      out.extend(raw)
+    return bytes(out)
+
 
 parser = optparse.OptionParser()
+parser.add_option("--pack-shot-data", metavar="BROTLI",
+                  help="compress tables with the supplied host Brotli tool")
 parser.add_option("--mac",
                   help="generate assembly file for Mac/iOS (default: False)",
                   action="store_true", default=False)
@@ -45,6 +105,8 @@ else:
   step = -1
 
 input_data = open(input_file, 'rb').read()
+if options.pack_shot_data:
+  input_data = pack_shot_data(input_data, os.path.abspath(options.pack_shot_data))
 n = input_data.find(b'icudt')
 if n == -1:
   sys.exit("Cannot find a version number in %s." % input_file)

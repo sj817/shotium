@@ -21,13 +21,13 @@
 class SkImage;
 
 // Try to load from the base image, or from the cache
-static sk_sp<const SkMipmap> try_load_mips(const SkImage_Base* image) {
+static sk_sp<const SkMipmap> try_load_mips(const SkImage_Base* image, int levels) {
     sk_sp<const SkMipmap> mips = image->refMips();
     if (!mips) {
-        mips.reset(SkMipmapCache::FindAndRef(SkBitmapCacheDesc::Make(image)));
+        mips.reset(SkMipmapCache::FindAndRef(SkBitmapCacheDesc::Make(image), nullptr, levels));
     }
     if (!mips) {
-        mips.reset(SkMipmapCache::AddAndRef(image));
+        mips.reset(SkMipmapCache::AddAndRef(image, nullptr, levels));
     }
     return mips;
 }
@@ -76,7 +76,8 @@ SkMipmapAccessor::SkMipmapAccessor(const SkImage_Base* image, const SkMatrix& in
     }
     // load fCurrMip if needed
     if (levelNum > 0 || (resolvedMode == SkMipmapMode::kLinear && lowerWeight > 0)) {
-        fCurrMip = try_load_mips(image);
+        const int levels = levelNum + (resolvedMode == SkMipmapMode::kLinear ? 1 : 0);
+        fCurrMip = try_load_mips(image, levels);
         if (!fCurrMip) {
             load_upper_from_base();
             resolvedMode = SkMipmapMode::kNone;

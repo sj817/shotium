@@ -18,3 +18,24 @@ include or input; take that file from the upstream repository at the
 revision above. To move to a newer upstream, fetch it and compare the two
 revisions with `pnpm upstream:sync plan --upstream-prefix third_party/libjpeg_turbo --retained-only`
 (apps/docs/upstream-sync-tool.md), which only touches the files kept here.
+
+## Local progressive reader
+
+The private `src/jrows.h` entry points read complete 8-bit progressive
+images. It keeps an entropy cursor per scan and applies scans in order
+to a bounded group of MCUs so coefficients can be discarded after IDCT.
+Each cursor owns its source position, Huffman tables and bit state.
+Preserve the order of blocks within each scan. The fast table combines
+short AC symbols with their magnitude bits only on this path. Keep the
+slow decode for longer codes and refills.
+
+`ShotJpegReadProgressive` fills a whole bitmap. Its batched variant supplies
+one or two rows at a time to the thumbnail filter. The callback must finish
+reading before it returns, including when only the final row is available.
+Both paths must match the ordinary decoder through the last pixel and leave
+padding bytes untouched.
+
+The caller still owns the original decompressor. Incomplete input,
+restart intervals, unsupported scan layouts, warnings and errors must
+fall back without exposing partly decoded rows. Exercise all decode
+scales, chroma sampling and both channel orders when updating this code.

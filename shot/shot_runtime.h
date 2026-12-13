@@ -72,9 +72,9 @@ class ShotRuntime {
   // flight: it collects blink's heap, which is only safe between documents.
   //
   // kIdle is what a quiet spell asks for, and keeps the caches whose rebuild
-  // is the first cost of the next request -- the glyph cache and the decoded
-  // web fonts, both bounded. kAll is an explicit request for memory back and
-  // keeps nothing. See the definition for the measurement behind the split.
+  // is the first cost of the next request: glyphs, decoded fonts and a small
+  // set of thumbnails. kAll releases all three. The later working set trim
+  // drops any thumbnails kept by kIdle.
   enum class PurgeScope { kIdle, kAll };
   void PurgeMemory(PurgeScope scope = PurgeScope::kAll);
 
@@ -90,7 +90,7 @@ class ShotRuntime {
   // when nobody is likely to ask again soon, which is a longer silence than
   // the one that makes a purge worthwhile.
   //
-  // Windows only, and deliberately so rather than for want of an equivalent.
+  // Trimming code pages is Windows only.
   // The heap half is already handled everywhere: PurgeMemory() ends in
   // PartitionAlloc's reclaimer, which on POSIX discards through
   // madvise(MADV_DONTNEED) -- upstream picked DONTNEED over FREE precisely so

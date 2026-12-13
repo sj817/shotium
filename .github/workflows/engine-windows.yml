@@ -602,10 +602,15 @@ jobs:
           $sevenzip = (Get-Command 7z -ErrorAction SilentlyContinue).Source
           if (-not $sevenzip) { $sevenzip = "$env:ProgramFiles\7-Zip\7z.exe" }
           if (-not (Test-Path -LiteralPath $sevenzip)) { throw "no 7z on this runner" }
+          $filters = @()
+          # 7-Zip does not automatically recognize the .node module as x64 code.
+          if ($env:SHOT_CPU -eq 'x64') {
+            $filters = @('-mf=BCJ2', '-md=32m', '-mfb=273', '-mmt=2')
+          }
           Push-Location dist
           try {
             foreach ($packageStem in $cliStem, $abiStem, $nodeStem) {
-              & $sevenzip a -t7z -mx=9 "../$packageStem.7z" $packageStem
+              & $sevenzip a -t7z -mx=9 @filters "../$packageStem.7z" $packageStem
               if ($LASTEXITCODE -ne 0) { throw "7z failed for $packageStem" }
             }
           } finally { Pop-Location }

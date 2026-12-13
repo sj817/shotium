@@ -1402,6 +1402,21 @@ class Vector : private VectorBuffer<T, INLINE_CAPACITY, Allocator> {
   // is copy initialized from the specified value.
   inline Vector(wtf_size_t, const T&);
 
+  // For byte input only. The caller must write each byte or shrink away
+  // the unwritten tail before exposing the result to a reader. Keep the
+  // normal value-initializing constructor for all other uses.
+  static Vector CreateForOverwrite(wtf_size_t size)
+    requires(std::is_same_v<T, char> && InlineCapacity == 0 &&
+             !Allocator::kIsGarbageCollected)
+  {
+    Vector result;
+    result.ReserveInitialCapacity(size);
+    MARKING_AWARE_ANNOTATE_CHANGE_SIZE(Allocator, result.data(),
+                                       result.capacity(), 0, size);
+    result.size_ = size;
+    return result;
+  }
+
   // HashTable support
   Vector(HashTableDeletedValueType value) : Base(value) {}
   bool IsHashTableDeletedValue() const {

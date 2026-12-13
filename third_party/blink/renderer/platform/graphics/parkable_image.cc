@@ -5,6 +5,7 @@
 #include "third_party/blink/renderer/platform/graphics/parkable_image.h"
 
 #include "base/feature_list.h"
+#include "base/files/memory_mapped_file.h"
 #include "base/memory/asan_interface.h"
 #include "base/memory/ref_counted.h"
 #include "base/metrics/histogram_functions.h"
@@ -254,9 +255,13 @@ ParkableImageImpl::~ParkableImageImpl() {
   if (!is_below_min_parking_size() || !is_frozen())
     manager.Remove(this);
   DCHECK(!manager.IsRegistered(this));
-  if (on_disk_metadata_)
-    manager.data_allocator().Discard(std::move(on_disk_metadata_));
   AsanUnpoisonBuffer(rw_buffer_.get());
+  if (on_disk_metadata_) {
+    // The allocator may reuse this exact region immediately.
+    DCHECK(!rw_buffer_ || rw_buffer_->HasNoSnapshots());
+    rw_buffer_.reset();
+    manager.data_allocator().Discard(std::move(on_disk_metadata_));
+  }
 }
 
 // static
@@ -302,11 +307,17 @@ void ParkableImageImpl::UnlockData() {
 
   lock_depth_--;
 
-  // We only poison the buffer if we're able to park after unlocking.
-  // This is to avoid issues when creating a ROBufferSegmentReader from the
-  // ParkableImageImpl.
-  if (CanParkNow())
+  if (!CanParkNow()) {
+    return;
+  }
+  // A long capture doesn't pump Blink tasks during raster. Drop the readback
+  // copy at the last unlock instead of keeping every encoded image until the
+  // page ends. The frozen backing store is still available for the next read.
+  if (on_disk_metadata_ && !background_task_in_progress_) {
+    DiscardData();
+  } else {
     AsanPoisonBuffer(rw_buffer_.get());
+  }
 }
 
 // static
@@ -314,85 +325,62 @@ void ParkableImageImpl::WriteToDiskInBackground(
     scoped_refptr<ParkableImageImpl> parkable_image,
     scoped_refptr<base::SingleThreadTaskRunner> callback_task_runner) {
   DCHECK(!IsMainThread());
-  base::AutoLock lock(parkable_image->lock_);
-
   DCHECK(parkable_image);
-  DCHECK(parkable_image->reserved_chunk_);
-  DCHECK(!parkable_image->on_disk_metadata_);
-
-  AsanUnpoisonBuffer(parkable_image->rw_buffer_.get());
-
-  scoped_refptr<ROBuffer> ro_buffer =
-      parkable_image->rw_buffer_->MakeROBufferSnapshot();
-  ROBuffer::Iter it(ro_buffer.get());
-
-  Vector<char> vector;
-  vector.ReserveInitialCapacity(
-      base::checked_cast<wtf_size_t>(parkable_image->size()));
-
-  do {
-    vector.append_range(*it);
-  } while (it.Next());
-
-  auto reserved_chunk = std::move(parkable_image->reserved_chunk_);
-
-  // Release the lock while writing, so we don't block for too long.
-  parkable_image->lock_.Release();
-
-  base::ElapsedTimer timer;
-  auto metadata = ParkableImageManager::Instance().data_allocator().Write(
-      std::move(reserved_chunk), base::as_byte_span(vector));
-  base::TimeDelta elapsed = timer.Elapsed();
-
-  // Acquire the lock again after writing.
-  parkable_image->lock_.Acquire();
-
-  parkable_image->on_disk_metadata_ = std::move(metadata);
-
-  // Nothing to do if the write failed except return. Notably, we need to
-  // keep around the data for the ParkableImageImpl in this case.
-  if (!parkable_image->on_disk_metadata_) {
-    parkable_image->background_task_in_progress_ = false;
-    // This ensures that we don't destroy |this| on the background thread at
-    // the end of this function, if we happen to have the last reference to
-    // |this|.
-    //
-    // We cannot simply check the reference count here, since it may be
-    // changed racily on another thread, so posting a task is the only safe
-    // way to proceed.
-    PostCrossThreadTask(*callback_task_runner, FROM_HERE,
-                        CrossThreadBindOnce(&NotifyWriteToDiskFinished,
-                                            std::move(parkable_image)));
-  } else {
-    RecordWriteStatistics(parkable_image->on_disk_metadata_->size(), elapsed);
-    ParkableImageManager::Instance().RecordDiskWriteTime(elapsed);
-    PostCrossThreadTask(
-        *callback_task_runner, FROM_HERE,
-        CrossThreadBindOnce(&ParkableImageImpl::MaybeDiscardData,
-                            std::move(parkable_image)));
+  std::unique_ptr<ReservedChunk> chunk;
+  scoped_refptr<ROBuffer> snapshot;
+  {
+    base::AutoLock lock(parkable_image->lock_);
+    DCHECK(parkable_image->reserved_chunk_);
+    DCHECK(!parkable_image->on_disk_metadata_);
+    AsanUnpoisonBuffer(parkable_image->rw_buffer_.get());
+    snapshot = parkable_image->rw_buffer_->MakeROBufferSnapshot();
+    chunk = std::move(parkable_image->reserved_chunk_);
   }
-}
 
-void ParkableImageImpl::MaybeDiscardData() {
-  DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
-  DCHECK(!is_below_min_parking_size());
+  // Pin the frozen blocks across the unlocked writes. Avoid coalescing
+  // a large or chunked response into another allocation of its full size.
+  std::unique_ptr<DiskDataMetadata> metadata;
+  {
+    ROBuffer::Iter it(snapshot.get());
+    Vector<base::span<const uint8_t>, 1> blocks;
+    do {
+      blocks.push_back(*it);
+    } while (it.Next());
 
-  base::AutoLock lock(lock_);
-  DCHECK(on_disk_metadata_);
+    base::ElapsedTimer timer;
+    auto& manager = ParkableImageManager::Instance();
+    metadata = manager.data_allocator().WriteBlocks(std::move(chunk), blocks);
+    if (metadata) {
+      const auto elapsed = timer.Elapsed();
+      RecordWriteStatistics(metadata->size(), elapsed);
+      manager.RecordDiskWriteTime(elapsed);
+    }
+  }
 
-  background_task_in_progress_ = false;
+  // The main thread may still have dozens of local loads queued. Don't
+  // retain all their buffers until it gets to the write callbacks. A failed
+  // write or a concurrent reader keeps the in-memory copy intact.
+  {
+    base::AutoLock lock(parkable_image->lock_);
+    snapshot.reset();
+    parkable_image->on_disk_metadata_ = std::move(metadata);
+    parkable_image->background_task_in_progress_ = false;
+    if (parkable_image->on_disk_metadata_ && parkable_image->CanParkNow()) {
+      parkable_image->DiscardData();
+    }
+  }
 
-  // If the image is now unparkable, we need to keep the data around.
-  // This can happen if, for example, in between the time we posted the task to
-  // discard the data and the time MaybeDiscardData is called, we've created a
-  // SegmentReader from |rw_buffer_|, since discarding the data would leave us
-  // with a dangling pointer in the SegmentReader.
-  if (CanParkNow())
-    DiscardData();
+  // Only the last reference, not the bytes, needs to go back to the main
+  // thread. Destruction there keeps the manager's iteration safe.
+  PostCrossThreadTask(*callback_task_runner, FROM_HERE,
+                      CrossThreadBindOnce(&NotifyWriteToDiskFinished,
+                                          std::move(parkable_image)));
 }
 
 void ParkableImageImpl::DiscardData() {
-  DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
+  // Both this object's lock and the manager's membership lock are used on
+  // the decoder thread, in the same order as Unpark().
+  DCHECK(on_disk_metadata_);
   DCHECK(!is_locked());
   AsanUnpoisonBuffer(rw_buffer_.get());
 
@@ -421,6 +409,12 @@ bool ParkableImageImpl::MaybePark(
 
   if (background_task_in_progress_)
     return true;
+
+  // A decoder can release the last readback after the manager has taken a
+  // snapshot of unparked images, before this call acquires the image lock.
+  if (is_on_disk()) {
+    return true;
+  }
 
   if (!CanParkNow())
     return false;
@@ -477,10 +471,23 @@ void ParkableImageImpl::Unpark() {
   base::ElapsedTimer timer;
 
   DCHECK(!rw_buffer_);
-  rw_buffer_ = std::make_unique<RWBuffer>(
-      base::BindOnce(&ParkableImageImpl::ReadFromDiskIntoBuffer,
-                     base::Unretained(on_disk_metadata_.get())),
-      size());
+  // The backing file is our own snapshot, never the source URL. Keep
+  // its region reserved until the final reader drops the mapping. A small
+  // image costs less to copy than to map and unmap.
+  if (size() >= 512u * 1024) {
+    auto mapping = ParkableImageManager::Instance().data_allocator().TryMap(
+        *on_disk_metadata_);
+    if (mapping) {
+      rw_buffer_ = std::make_unique<RWBuffer>();
+      rw_buffer_->Adopt(std::move(mapping));
+    }
+  }
+  if (!rw_buffer_) {
+    rw_buffer_ = std::make_unique<RWBuffer>(
+        base::BindOnce(&ParkableImageImpl::ReadFromDiskIntoBuffer,
+                       base::Unretained(on_disk_metadata_.get())),
+        size());
+  }
 
   base::TimeDelta elapsed = timer.Elapsed();
   base::TimeDelta time_since_freeze = base::TimeTicks::Now() - frozen_time_;
@@ -517,6 +524,15 @@ ParkableImage::~ParkableImage() {
 // static
 scoped_refptr<ParkableImage> ParkableImage::Create(size_t initial_capacity) {
   return base::MakeRefCounted<ParkableImage>(initial_capacity);
+}
+
+scoped_refptr<ParkableImage> ParkableImage::CreateWithData(
+    Vector<Vector<char>>&& blocks) {
+  auto image = Create();
+  base::AutoLock lock(image->impl_->lock_);
+  image->impl_->rw_buffer_->Adopt(std::move(blocks));
+  image->impl_->size_ = image->impl_->rw_buffer_->size();
+  return image;
 }
 
 size_t ParkableImage::size() const {

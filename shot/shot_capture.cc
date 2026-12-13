@@ -132,7 +132,7 @@ base::expected<RenderInput, std::string> FetchDocument(
   FetchResult result;
   bool answered = false;
 
-  ShotFetch fetch;
+  ShotFetch fetch(ShotFetch::Target::kDocument);
   fetch.Start(
       url, net::HttpRequestHeaders(), url::Origin::Create(url),
       base::BindOnce(
@@ -167,7 +167,7 @@ base::expected<RenderInput, std::string> FetchDocument(
   // The final URL, not the requested one: everything the document references
   // relatively resolves against where it actually came from.
   input.url = result.final_url;
-  input.body = std::move(result.body);
+  input.body = std::move(*result.document);
   // `result.charge` is dropped with `result` at the end of this function,
   // while the bytes go on to the renderer. Deliberate, and the one place the
   // budget stops following the bytes: this is the top-level document, one
@@ -198,6 +198,7 @@ base::expected<void, std::string> WithDocument(
     ShotRuntime& runtime,
     const ScreenshotRequest& request,
     CaptureStats* out_stats,
+    std::optional<std::string> document,
     base::FunctionRef<base::expected<void, std::string>(RenderInput&,
                                                         CaptureContext&)>
         render) {
@@ -245,13 +246,13 @@ base::expected<void, std::string> WithDocument(
   const base::TimeTicks fetch_started = base::TimeTicks::Now();
   base::expected<RenderInput, std::string> input =
       base::unexpected(std::string());
-  if (request.document.has_value()) {
+  if (document.has_value()) {
     // Delivered by the caller. Counted as the one resource it is, the way a
     // document read off the disk is, so that `requests` means the same thing
     // whichever way the bytes arrived.
     RenderInput delivered;
     delivered.url = *url;
-    delivered.body = *request.document;
+    delivered.body = std::move(*document);
     capture.RecordResource(/*from_cache=*/false, /*failed=*/false,
                            static_cast<int64_t>(delivered.body.size()));
     input = std::move(delivered);
@@ -287,10 +288,11 @@ base::expected<void, std::string> WithDocument(
 base::expected<CaptureResult, std::string> Capture(
     ShotRuntime& runtime,
     const ScreenshotRequest& request,
-    CaptureStats* out_stats) {
+    CaptureStats* out_stats,
+    std::optional<std::string> document) {
   CaptureResult result;
   auto captured = WithDocument(
-      runtime, request, out_stats,
+      runtime, request, out_stats, std::move(document),
       [&](RenderInput& input,
           CaptureContext&) -> base::expected<void, std::string> {
         auto rendered = runtime.renderer().Render(input, request);
@@ -311,7 +313,8 @@ base::expected<CaptureResult, std::string> Capture(
 base::expected<std::vector<DeliveredTile>, std::string> CaptureTiles(
     ShotRuntime& runtime,
     const ScreenshotRequest& request,
-    CaptureStats* out_stats) {
+    CaptureStats* out_stats,
+    std::optional<std::string> document) {
   if (!request.tile.has_value()) {
     return base::unexpected("a tiles capture needs tile.height");
   }
@@ -326,7 +329,7 @@ base::expected<std::vector<DeliveredTile>, std::string> CaptureTiles(
 
   std::vector<DeliveredTile> tiles;
   auto captured = WithDocument(
-      runtime, request, out_stats,
+      runtime, request, out_stats, std::move(document),
       [&](RenderInput& input,
           CaptureContext&) -> base::expected<void, std::string> {
         return runtime.renderer().RenderTiles(
@@ -524,7 +527,7 @@ void CaptureAndDeliverPipelined(ShotRuntime& runtime,
   CaptureStats stats;
   bool rendering = false;
   auto main = WithDocument(
-      runtime, request, &stats,
+      runtime, request, &stats, std::nullopt,
       [&](RenderInput& input,
           CaptureContext&) -> base::expected<void, std::string> {
         rendering = true;
@@ -553,7 +556,7 @@ void WarmUp(ShotRuntime& runtime) {
   // the two layout algorithms most pages start with; a rounded box with a
   // gradient and a shadow, for skia's first blur; an inline image, for the
   // first decode; and no subresources, so nothing waits on anything.
-  request.document =
+  std::string document =
       "<!doctype html><meta charset=utf-8>"
       "<body style=\"margin:8px;font:14px/1.4 sans-serif\">"
       "<div style=\"display:flex;gap:4px;align-items:center\">"
@@ -569,7 +572,7 @@ void WarmUp(ShotRuntime& runtime) {
   request.width = 160;
   request.height = 80;
   CaptureStats stats;
-  auto result = Capture(runtime, request, &stats);
+  auto result = Capture(runtime, request, &stats, std::move(document));
   if (!result.has_value()) {
     // Not fatal: the first real request pays what this would have.
     LOG(WARNING) << "shot: warm-up render failed: " << result.error();

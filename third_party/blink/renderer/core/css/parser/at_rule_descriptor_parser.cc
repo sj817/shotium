@@ -4,6 +4,8 @@
 
 #include "third_party/blink/renderer/core/css/parser/at_rule_descriptor_parser.h"
 
+#include <array>
+
 #include "third_party/blink/renderer/core/css/css_font_face_src_value.h"
 #include "third_party/blink/renderer/core/css/css_string_value.h"
 #include "third_party/blink/renderer/core/css/css_syntax_string_parser.h"
@@ -344,6 +346,79 @@ CSSValue* ConsumeFontMetricOverride(CSSParserTokenStream& stream,
 
 }  // namespace
 
+// Different weights of a sliced web font often repeat the same long list.
+// A token stream owns the input view. Keep offsets into that view only here,
+// never text or values from another sheet. Unicode ranges have no URLs or
+// other context-dependent components.
+class FontFaceRangeCache final : public GarbageCollected<FontFaceRangeCache> {
+ public:
+  static CSSValueList* Consume(CSSParserTokenStream& stream) {
+    if (stream.Peek().GetType() != kUnicodeRangeToken) {
+      return nullptr;
+    }
+    const wtf_size_t start = stream.LookAheadOffset();
+    const unsigned slot = (static_cast<unsigned>(stream.Peek().UnicodeRangeStart()) *
+                           2654435769u) >> 24;
+    FontFaceRangeCache* cache = stream.font_range_cache_;
+    const StringView text = stream.RemainingText();
+    unsigned index = slot;
+    if (cache) {
+      for (unsigned i = 0; i < 4; ++i) {
+        index = (slot + i) & 255;
+        if (!cache->lists_[index]) {
+          break;
+        }
+        const auto& entry = cache->extents_[index];
+        // Include the original semicolon so a longer range list cannot
+        // match a valid prefix.
+        if (text.starts_with(
+                stream.StringRangeAt(entry.start, entry.length + 1))) {
+          // The normal parse verified every token through this semicolon.
+          // Only ranges, commas and whitespace can occur in the list, so
+          // jumping to its end cannot change the block or boundary stack.
+          const wtf_size_t end = start + entry.length;
+#if DCHECK_IS_ON()
+          while (stream.LookAheadOffset() < end) {
+            stream.ConsumeIncludingWhitespace();
+          }
+          DCHECK_EQ(stream.Offset(), end);
+          DCHECK_EQ(stream.Peek().GetType(), kSemicolonToken);
+#else
+          stream.Restore(end);
+#endif
+          return cache->lists_[index].Get();
+        }
+      }
+    }
+    CSSValueList* values = ConsumeFontFaceUnicodeRange(stream);
+    if (values && stream.Peek().GetType() == kSemicolonToken &&
+        stream.Offset() == stream.LookAheadOffset() &&
+        stream.Offset() - start >= 128 && text.length() >= 1024) {
+      if (!cache) {
+        cache = MakeGarbageCollected<FontFaceRangeCache>();
+        stream.font_range_cache_ = cache;
+      }
+      cache->lists_[index] = values;
+      cache->extents_[index] = {start, stream.Offset() - start};
+    }
+    return values;
+  }
+
+  void Trace(Visitor* visitor) const {
+    for (const auto& value : lists_) {
+      visitor->Trace(value);
+    }
+  }
+
+ private:
+  struct Extent {
+    wtf_size_t start;
+    wtf_size_t length;
+  };
+  std::array<Extent, 256> extents_{};
+  std::array<Member<CSSValueList>, 256> lists_;
+};
+
 CSSValue* AtRuleDescriptorParser::ParseFontFaceDescriptor(
     AtRuleDescriptorID id,
     CSSParserTokenStream& stream,
@@ -374,7 +449,7 @@ CSSValue* AtRuleDescriptorParser::ParseFontFaceDescriptor(
       break;
     case AtRuleDescriptorID::UnicodeRange: {
       CSSParserTokenStream::EnableUnicodeRanges enable(stream, true);
-      parsed_value = ConsumeFontFaceUnicodeRange(stream);
+      parsed_value = FontFaceRangeCache::Consume(stream);
       break;
     }
     case AtRuleDescriptorID::FontDisplay:

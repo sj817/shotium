@@ -750,6 +750,12 @@ static void ResetAfterSkip(VP8EncIterator* const it) {
 
 int VP8EncLoop(VP8Encoder* const enc) {
   VP8EncIterator it;
+  // Method 2 covers the full image at the final quantizer. Its distortion
+  // decisions use fixed costs, independent of the updated probabilities.
+  // The statistics pass already wrote the winning modes to mb_info/preds.
+  const int reuse_modes = enc->method == 2 && !enc->do_search &&
+                          enc->config->pass == 1 &&
+                          enc->pic->progress_hook == NULL;
   int ok = PreLoopInitialize(enc);
   if (!ok) return 0;
 
@@ -761,11 +767,12 @@ int VP8EncLoop(VP8Encoder* const enc) {
     VP8ModeScore info;
     const int dont_use_skip = !enc->proba.use_skip_proba;
     const VP8RDLevel rd_opt = enc->rd_opt_level;
+    int skipped;
 
     VP8IteratorImport(&it, NULL);
-    // Warning! order is important: first call VP8Decimate() and
-    // *then* decide how to code the skip decision if there's one.
-    if (!VP8Decimate(&it, &info, rd_opt) || dont_use_skip) {
+    skipped = reuse_modes ? VP8Requantize(&it, &info)
+                          : VP8Decimate(&it, &info, rd_opt);
+    if (!skipped || dont_use_skip) {
       CodeResiduals(it.bw, &it, &info);
       if (it.bw->error) {
         // enc->pic->error_code is set in PostLoopFinalize().

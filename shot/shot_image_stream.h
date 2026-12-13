@@ -18,6 +18,7 @@
 #include "base/types/expected.h"
 #include "cc/paint/paint_image.h"
 #include "shot/shot_bytes.h"
+#include "third_party/skia/include/core/SkBitmap.h"
 #include "third_party/skia/include/core/SkSurfaceProps.h"
 #include "ui/gfx/geometry/rect.h"
 
@@ -25,11 +26,28 @@ namespace cc {
 class DisplayItemList;
 }
 
-class SkBitmap;
-
 namespace shot {
 
 struct ScreenshotRequest;
+
+// Owned by the renderer and used by one raster job at a time. A large
+// capture or an explicit memory release drops the previous small buffers.
+struct ImageBuffers {
+  ImageBuffers();
+  ~ImageBuffers();
+
+  // Keep only expensive, verified reductions through the first idle timer.
+  void Release(bool keep_idle_thumbnails);
+
+  SkBitmap bitmap;
+  std::vector<SkBitmap> scratch;
+  struct BlockHistory;
+  std::unique_ptr<BlockHistory> blocks;
+  struct WebpHistory;
+  std::unique_ptr<WebpHistory> webp;
+  struct ThumbnailHistory;
+  std::unique_ptr<ThumbnailHistory> thumbnails;
+};
 
 // What one image cost, for the capture's statistics and for tuning.
 struct ImageStreamStats {
@@ -44,7 +62,8 @@ struct ImageStreamStats {
   size_t encoded_bytes = 0;
   int strips = 0;
   int threads = 0;
-  // The most bitmap memory held at once: committed rows plus decoded images.
+  // The window includes committed rows and each worker's scratch bitmap.
+  // Decoded images are tracked separately.
   size_t peak_window_bytes = 0;
   size_t peak_decoded_bytes = 0;
 };
@@ -59,7 +78,9 @@ struct ImageStreamStats {
 // reads nothing where the strip's clip cut its input off. And an image is kept
 // this far past the last row that draws it, because the strip that draws only
 // the shadow still has to decode the image the shadow is of.
-int PaintReadAround(const cc::DisplayItemList& list);
+// If provided, reads_back is set when a layer can sample earlier painting.
+int PaintReadAround(const cc::DisplayItemList& list,
+                    bool* reads_back = nullptr);
 
 // One output image, rastered in horizontal strips from the top down and
 // encoded as each strip completes.
@@ -88,9 +109,8 @@ class ImageStream {
   // `opaque` promises that every pixel will end up opaque, which lets PNG and
   // WebP drop the alpha channel before a single row exists.
   //
-  // `reusable_bitmap` and `reusable_scratch` are the caller's, kept from one
-  // small capture to the next: the whole image's pixels, and one strip
-  // surface per raster thread. A large capture leaves them alone.
+  // The caller provides the buffers. Only a resident, non-tiled renderer
+  // can use compressed strips again on the next image.
   static base::expected<std::unique_ptr<ImageStream>, std::string> Create(
       int width,
       int height,
@@ -98,8 +118,8 @@ class ImageStream {
       bool opaque,
       const SkSurfaceProps& props,
       base::File output,
-      SkBitmap* reusable_bitmap,
-      std::vector<SkBitmap>* reusable_scratch);
+      ImageBuffers& buffers,
+      bool retain_encoded);
 
   ImageStream(const ImageStream&) = delete;
   ImageStream& operator=(const ImageStream&) = delete;

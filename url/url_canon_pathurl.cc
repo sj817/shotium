@@ -6,6 +6,8 @@
 // of a URL, these are URLs that have no authority section, only a path. For
 // example, "javascript:" and "data:".
 
+#include <type_traits>
+
 #include "url/url_canon.h"
 #include "url/url_canon_internal.h"
 
@@ -34,6 +36,22 @@ void DoCanonicalizePathComponent(
     // https://url.spec.whatwg.org/#cannot-be-a-base-url-path-state
     // https://url.spec.whatwg.org/#c0-control-percent-encode-set
     new_component->begin = output->length();
+    if constexpr (std::is_same_v<CHAR, char>) {
+      // Large data: payloads are normally printable ASCII. Using the same
+      // escape predicate as the scalar loop permits a bulk copy without
+      // changing how whitespace, non-ASCII or invalid input is handled.
+      if (source_value.size() >= 256) {
+        unsigned escape = 0;
+        for (CHAR c : source_value) {
+          escape |= IsInC0ControlPercentEncodeSet(static_cast<UCHAR>(c));
+        }
+        if (!escape) {
+          output->Append(source_value);
+          new_component->len = output->length() - new_component->begin;
+          return;
+        }
+      }
+    }
     for (size_t i = 0; i < source_value.size(); i++) {
       UCHAR uch = static_cast<UCHAR>(source_value[i]);
       if (IsInC0ControlPercentEncodeSet(uch)) {

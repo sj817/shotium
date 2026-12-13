@@ -7,12 +7,14 @@
 #include <string>
 #include <utility>
 
+#include "base/files/file.h"
 #include "base/files/file_path.h"
-#include "base/files/file_util.h"
 #include "base/functional/bind.h"
 #include "base/logging.h"
+#include "base/numerics/safe_conversions.h"
 #include "base/run_loop.h"
 #include "base/task/single_thread_task_runner.h"
+#include "base/task/thread_pool.h"
 #include "mojo/public/cpp/system/data_pipe.h"
 #include "net/base/filename_util.h"
 #include "net/base/net_errors.h"
@@ -33,6 +35,14 @@
 #include "url/origin.h"
 
 namespace shot {
+
+struct LocalFile {
+  GURL url;
+  base::FilePath path;
+  blink::SegmentedBuffer contents;
+  int error = net::OK;
+};
+
 namespace {
 
 // The MIME type a file: response should claim, from its extension. Blink will
@@ -50,40 +60,70 @@ blink::String MimeTypeForPath(const base::FilePath& path) {
       blink::String::FromUtf8(without_dot));
 }
 
-// Reads one file: URL. Returns false and leaves `error` set on failure.
-bool ReadFileURL(const GURL& url,
-                 blink::WebURLResponse& response,
-                 std::string& contents,
-                 std::optional<blink::WebURLError>& error) {
-  // net::FileURLToFilePath, not the URL's path component. On Windows the path
-  // of file:///D:/x/y.png is "/D:/x/y.png" -- with a leading slash, and with
-  // percent-escapes still in it -- so treating it as a filename produced
-  // "\D:\x\y.png", which does not exist. Every subresource in the corpus failed
-  // this way while the main document, which main.cc converts with the same
-  // net:: helper, loaded fine.
-  // A file: resource never reaches ShotFetch, so the accounting every http(s)
-  // request gets for free in Finish() has to be done by hand here. It is
-  // counted for the same reason: a caller looking at `failed` wants to know
-  // that an <img src="missing.png"> did not load, and cares no more that it
-  // was a local file than blink does.
-  CaptureContext* capture = CaptureContext::Current();
-
-  base::FilePath path;
-  if (!net::FileURLToFilePath(url, &path)) {
-    if (capture) {
-      capture->RecordResource(/*from_cache=*/false, /*failed=*/true, 0);
-    }
-    error = blink::WebURLError(net::ERR_INVALID_URL,
-                               blink::WebURL(blink::KURL(url)));
+// Read straight into the buffer that Blink will own. A spare byte lets a
+// regular file finish in a single read. Unknown lengths and growing files
+// use further blocks without reallocating the bytes already read.
+bool ReadFileBody(const base::FilePath& path, blink::SegmentedBuffer& body) {
+  base::File file(path, base::File::FLAG_OPEN | base::File::FLAG_READ);
+  if (!file.IsValid()) {
     return false;
   }
-  if (!base::ReadFileToString(path, &contents)) {
-    LOG(INFO) << "shot: load FAILED (unreadable) " << url.spec();
-    if (capture) {
-      capture->RecordResource(/*from_cache=*/false, /*failed=*/true, 0);
+  constexpr blink::wtf_size_t kBlock = 1u << 20;
+  constexpr blink::wtf_size_t kMaxBlock = 16u << 20;
+  const int64_t size = file.GetLength();
+  // WebP demuxing needs a contiguous block. Bound this optimization as
+  // the file may shrink between the size check and the first read.
+  const bool whole_webp = size >= kMaxBlock && size <= (64 << 20) &&
+                          path.MatchesFinalExtension(FILE_PATH_LITERAL(".webp"));
+  blink::wtf_size_t capacity = size > 0 ? kMaxBlock : 64u << 10;
+  if ((size > 0 && size < kMaxBlock) || whole_webp) {
+    capacity = base::checked_cast<blink::wtf_size_t>(size + 1);
+  }
+  for (;;) {
+    auto chunk = blink::Vector<char>::CreateForOverwrite(capacity);
+    auto n = file.ReadAtCurrentPos(base::as_writable_byte_span(chunk));
+    if (!n) {
+      return false;
     }
-    error = blink::WebURLError(net::ERR_FILE_NOT_FOUND,
-                               blink::WebURL(blink::KURL(url)));
+    chunk.Shrink(base::checked_cast<blink::wtf_size_t>(*n));
+    if (*n < capacity / 2) {
+      chunk.ShrinkToReasonableCapacity();
+    }
+    body.Append(std::move(chunk));
+    if (*n < capacity) {
+      return true;
+    }
+    capacity = kBlock;
+  }
+}
+
+std::unique_ptr<LocalFile> ReadLocalFile(const GURL& url) {
+  auto file = std::make_unique<LocalFile>();
+  file->url = url;
+  if (!url.SchemeIsFile()) {
+    file->error = net::ERR_DISALLOWED_URL_SCHEME;
+  } else if (!net::FileURLToFilePath(url, &file->path)) {
+    file->error = net::ERR_INVALID_URL;
+  } else if (!ReadFileBody(file->path, file->contents)) {
+    file->error = net::ERR_FILE_NOT_FOUND;
+  }
+  return file;
+}
+
+bool MakeFileResponse(const LocalFile& file,
+                      blink::WebURLResponse& response,
+                      std::optional<blink::WebURLError>& error) {
+  const GURL& url = file.url;
+  const auto& contents = file.contents;
+  CaptureContext* capture = CaptureContext::Current();
+  if (file.error != net::OK) {
+    if (url.SchemeIsFile()) {
+      LOG(INFO) << "shot: load FAILED (unreadable) " << url.spec();
+      if (capture) {
+        capture->RecordResource(/*from_cache=*/false, /*failed=*/true, 0);
+      }
+    }
+    error = blink::WebURLError(file.error, blink::WebURL(blink::KURL(url)));
     return false;
   }
   if (capture) {
@@ -92,12 +132,13 @@ bool ReadFileURL(const GURL& url,
   }
 
   response = blink::WebURLResponse(blink::WebURL(blink::KURL(url)));
-  response.SetMimeType(blink::WebString(MimeTypeForPath(path)));
+  const blink::String mime_type = MimeTypeForPath(file.path);
+  response.SetMimeType(blink::WebString(mime_type));
   response.SetHttpStatusCode(200);
   response.SetExpectedContentLength(
       static_cast<int64_t>(contents.size()));
   LOG(INFO) << "shot: load ok " << url.spec() << " (" << contents.size()
-            << " bytes, " << MimeTypeForPath(path).Utf8() << ")";
+            << " bytes, " << mime_type.Utf8() << ")";
   return true;
 }
 
@@ -167,9 +208,59 @@ void NotifyCaptureProgress() {
   }
 }
 
+// Finishing destroys the loader and may schedule further resources. Wake
+// the wait loop after those requests have been registered.
+void FinishBody(blink::URLLoaderClient* client, int64_t size) {
+  client->DidFinishLoading(base::TimeTicks::Now(), size,
+                           static_cast<uint64_t>(size), size);
+  NotifyCaptureProgress();
+}
+
 }  // namespace
 
-ShotURLLoader::ShotURLLoader() = default;
+LocalFileQueue::LocalFileQueue() = default;
+LocalFileQueue::~LocalFileQueue() = default;
+
+void LocalFileQueue::Push(const GURL& url, Reply reply) {
+  requests_.emplace_back(url, std::move(reply));
+  if (requests_.size() == 1) {
+    // Never call the client from LoadAsynchronously. A page with just one
+    // stylesheet pays only the original post back to the engine thread.
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(&LocalFileQueue::ReadFirst, this));
+  }
+}
+
+void LocalFileQueue::ReadFirst() {
+  Deliver(requests_.front().second.IsCancelled()
+              ? nullptr
+              : ReadLocalFile(requests_.front().first));
+}
+
+void LocalFileQueue::Deliver(std::unique_ptr<LocalFile> file) {
+  Reply reply = std::move(requests_.front().second);
+  requests_.pop_front();
+  while (!requests_.empty() && requests_.front().second.IsCancelled()) {
+    requests_.pop_front();
+  }
+  if (!requests_.empty()) {
+    // Only file I/O and a private byte buffer cross threads. Request
+    // accounting, callbacks, and dispatch of the next read stay serialized.
+    if (!base::ThreadPool::PostTaskAndReplyWithResult(
+            FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_BLOCKING},
+            base::BindOnce(&ReadLocalFile, requests_.front().first),
+            base::BindOnce(&LocalFileQueue::Deliver, this))) {
+      base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+          FROM_HERE, base::BindOnce(&LocalFileQueue::ReadFirst, this));
+    }
+  }
+  if (file) {
+    std::move(reply).Run(std::move(file));
+  }
+}
+
+ShotURLLoader::ShotURLLoader(scoped_refptr<LocalFileQueue> files)
+    : files_(std::move(files)) {}
 ShotURLLoader::~ShotURLLoader() = default;
 
 void ShotURLLoader::LoadSynchronously(
@@ -187,17 +278,17 @@ void ShotURLLoader::LoadSynchronously(
     scoped_refptr<blink::BlobDataHandle>& downloaded_blob) {
   const GURL url = request->url;
 
-  std::string contents;
-  // What `contents` costs against the fetch budget, for as long as this
-  // function holds them. Declared out here rather than beside the fetch so
-  // that it outlives the copy into the SharedBuffer below: the bytes are
-  // resident until then and the budget should say so.
-  FetchCharge charge;
   if (url.SchemeIsFile()) {
-    if (!ReadFileURL(url, response, contents, error)) {
-      return;
+    auto file = ReadLocalFile(url);
+    if (MakeFileResponse(*file, response, error)) {
+      auto& body = file->contents;
+      encoded_data_length = static_cast<int64_t>(body.size());
+      encoded_body_length = body.size();
+      data = blink::SharedBuffer::Create(std::move(body));
     }
-  } else if (IsNetworkScheme(url)) {
+    return;
+  }
+  if (IsNetworkScheme(url)) {
     // A nested run loop, because the caller is blocked on this returning and
     // //net has nowhere else to run. blink asks for a synchronous load only for
     // synchronous XHR and a couple of import paths -- all script-driven, and
@@ -221,8 +312,9 @@ void ShotURLLoader::LoadSynchronously(
       return;
     }
     response = BuildHttpResponse(result);
-    contents = std::move(result.body);
-    charge = std::move(result.charge);
+    encoded_data_length = static_cast<int64_t>(result.body.size());
+    encoded_body_length = result.body.size();
+    data = blink::SharedBuffer::Create(std::move(result.body));
   } else {
     // data: never reaches a loader -- blink decodes it inline -- so anything
     // that gets here and is neither a file nor a network URL is a scheme this
@@ -233,10 +325,6 @@ void ShotURLLoader::LoadSynchronously(
                                blink::WebURL(blink::KURL(url)));
     return;
   }
-
-  data = blink::SharedBuffer::Create(base::span(contents));
-  encoded_data_length = static_cast<int64_t>(contents.size());
-  encoded_body_length = contents.size();
 }
 
 void ShotURLLoader::LoadAsynchronously(
@@ -257,31 +345,30 @@ void ShotURLLoader::LoadAsynchronously(
     return;
   }
 
-  // Reading a local file is fast enough to do inline, but the client is not
-  // prepared to be called back before this returns -- ResourceLoader sets up
-  // its state after asking for the load. So the delivery is posted.
-  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
-      FROM_HERE, base::BindOnce(&ShotURLLoader::DeliverFile,
-                                weak_factory_.GetWeakPtr(), url, client));
+  files_->Push(url, base::BindOnce(&ShotURLLoader::DeliverFile,
+                                   weak_factory_.GetWeakPtr(), client));
 }
 
-void ShotURLLoader::DeliverFile(const GURL& url,
-                                blink::URLLoaderClient* client) {
+void ShotURLLoader::DeliverFile(blink::URLLoaderClient* client,
+                                std::unique_ptr<LocalFile> file) {
   blink::WebURLResponse response;
-  std::string contents;
+  auto& contents = file->contents;
   std::optional<blink::WebURLError> error;
-  if (!url.SchemeIsFile()) {
-    error = blink::WebURLError(net::ERR_DISALLOWED_URL_SCHEME,
-                               blink::WebURL(blink::KURL(url)));
-  } else {
-    ReadFileURL(url, response, contents, error);
-  }
-  if (error) {
+  if (!MakeFileResponse(*file, response, error)) {
     client->DidFail(*error, base::TimeTicks::Now(), 0, 0, 0);
     NotifyCaptureProgress();
     return;
   }
-  DeliverBody(client, response, std::move(contents), FetchCharge());
+  const int64_t size = static_cast<int64_t>(contents.size());
+  const base::WeakPtr<ShotURLLoader> self = weak_factory_.GetWeakPtr();
+  if (contents.empty()) {
+    client->DidReceiveResponse(response, mojo::ScopedDataPipeConsumerHandle());
+  } else {
+    client->DidReceiveResponse(response, std::move(contents));
+  }
+  if (self) {
+    FinishBody(client, size);
+  }
 }
 
 void ShotURLLoader::OnFetched(blink::URLLoaderClient* client,
@@ -299,59 +386,22 @@ void ShotURLLoader::OnFetched(blink::URLLoaderClient* client,
   LOG(INFO) << "shot: load ok " << result.final_url.spec() << " ("
             << result.body.size() << " bytes, " << result.mime_type
             << (result.was_cached ? ", from cache" : "") << ")";
-  DeliverBody(client, BuildHttpResponse(result), std::move(result.body),
-              std::move(result.charge));
-}
-
-void ShotURLLoader::DeliverBody(blink::URLLoaderClient* client,
-                                const blink::WebURLResponse& response,
-                                std::string contents,
-                                FetchCharge charge) {
-  // The body is handed over directly, in one piece, on this thread.
-  //
-  // It used to go down a mojo data pipe, which is how the network service
-  // delivers one: a 64 KB shared buffer, a DataPipeProducer writing into it
-  // from a thread-pool sequence, a watcher waking this thread for every
-  // chunk, and blink copying each chunk out into its own segment -- with the
-  // whole body held here until the last chunk had gone, so every image in
-  // flight was resident twice. Between two ends in the same process that
-  // machinery transports nothing; it was there because ResourceLoader's
-  // streaming path is the one that takes the body as span chunks, and a
-  // SegmentedBuffer sent with the response goes to the background-response
-  // path instead, which ImageResource refuses. DidReceiveData() is that
-  // streaming path's entry, called directly: the response with no pipe, the
-  // body as one span, then the finish. blink's copy is the only one, made in
-  // one allocation rather than in 64 KB segments, and `contents` is freed
-  // when this function returns.
-  const int64_t size = static_cast<int64_t>(contents.size());
-  // Taken before the first call into the client, not after: either call may
-  // cancel the load -- a MIME type the resource refuses, a CORS failure --
-  // and cancelling resets ResourceLoader::loader_, which destroys this
-  // loader synchronously. A weak pointer obtained beforehand is how that is
-  // observed; reading weak_factory_ afterwards would read a freed object.
+  // Header or body processing can cancel the request and destroy this loader.
+  // Get the response length before moving its storage, and hand back the
+  // fetch charge only after Blink has taken ownership (or rejected the load).
+  const int64_t size = static_cast<int64_t>(result.body.size());
   const base::WeakPtr<ShotURLLoader> self = weak_factory_.GetWeakPtr();
-  client->DidReceiveResponse(response, mojo::ScopedDataPipeConsumerHandle());
+  auto response = BuildHttpResponse(result);
+  if (result.body.empty()) {
+    client->DidReceiveResponse(response, mojo::ScopedDataPipeConsumerHandle());
+  } else {
+    client->DidReceiveResponse(response, std::move(result.body));
+  }
   if (!self) {
     return;
   }
-  if (size > 0) {
-    client->DidReceiveData(base::span(contents));
-    if (!self) {
-      return;
-    }
-  }
-  // The bytes have reached blink; what they cost against the fetch budget is
-  // free again, and `contents` goes with this frame.
-  charge.Release();
-  // DidFinishLoading() destroys this loader too (HandleLoaderFinish resets
-  // loader_), so nothing below may touch a member: `charge` and `contents`
-  // are this frame's, and NotifyCaptureProgress() is a free function.
-  client->DidFinishLoading(base::TimeTicks::Now(), size,
-                           static_cast<uint64_t>(size), size);
-  // After DidFinishLoading, not before: consuming the body is what can start
-  // the next request (a stylesheet's @font-face, an image the layout only now
-  // decides to paint), and the loop should re-check with that already true.
-  NotifyCaptureProgress();
+  result.charge.Release();
+  FinishBody(client, size);
 }
 
 scoped_refptr<base::SingleThreadTaskRunner>

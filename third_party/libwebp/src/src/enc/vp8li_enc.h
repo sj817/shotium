@@ -59,6 +59,7 @@ typedef struct {
   uint32_t* transform_mem;              // Currently allocated memory.
   size_t transform_mem_size;            // Currently allocated memory size.
 
+  int consume_argb;  // Transform a caller-owned raster in place.
   int current_width;  // Corresponds to packed image width.
 
   // Encoding parameters derived from quality parameter.
@@ -81,6 +82,7 @@ typedef struct {
   struct VP8LBackwardRefs refs[4];  // Backward Refs array for temporaries.
   VP8LHashChain hash_chain;         // HashChain data for constructing
                                     // backward references.
+  int fast_matches;  // Selected before in-place palette packing.
 } VP8LEncoder;
 
 //------------------------------------------------------------------------------
@@ -90,12 +92,13 @@ typedef struct {
 // Returns 0 if config or picture is NULL or picture doesn't have valid argb
 // input.
 int VP8LEncodeImage(const WebPConfig* const config,
-                    const WebPPicture* const picture);
+                    const WebPPicture* const picture, int consume_argb);
 
 // Encodes the main image stream using the supplied bit writer.
 // Returns false in case of error (stored in picture->error_code).
 int VP8LEncodeStream(const WebPConfig* const config,
-                     const WebPPicture* const picture, VP8LBitWriter* const bw);
+                     const WebPPicture* const picture, VP8LBitWriter* const bw,
+                     int consume_argb);
 
 #if (WEBP_NEAR_LOSSLESS == 1)
 // in near_lossless.c

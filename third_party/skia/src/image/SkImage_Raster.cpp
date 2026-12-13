@@ -189,15 +189,20 @@ sk_sp<SkImage_Raster> SkImage_Raster::MakeFromBitmap(const SkBitmap& bm,
 
     if (SkCopyPixelsMode::kAlways == cpm ||
         (!bm.isImmutable() && SkCopyPixelsMode::kNever != cpm)) {
-        size_t size = bm.computeByteSize();
+        const size_t size = bm.computeByteSize();
         if (SkImageInfo::ByteSizeOverflowed(size)) {
             return nullptr;
         }
 
-        sk_sp<SkData> data(SkData::MakeWithCopy(bm.getPixels(), size));
+        // A backdrop filter can take a narrow subset of a large surface.
+        // Crop each row to avoid copying pixels on either side of the subset.
+        const size_t rowBytes = bm.info().minRowBytes();
+        auto data = SkData::MakeUninitialized(bm.info().computeMinByteSize());
+        SkRectMemcpy(data->writable_data(), rowBytes, bm.getPixels(), bm.rowBytes(),
+                     rowBytes, bm.height());
 
         return sk_sp<SkImage_Raster>(new SkImage_Raster(
-                bm.info(), std::move(data), bm.rowBytes(), std::move(mips), kNeedNewImageUniqueID));
+                bm.info(), std::move(data), rowBytes, std::move(mips), kNeedNewImageUniqueID));
     }
     return sk_sp<SkImage_Raster>(
             new SkImage_Raster(bm, std::move(mips), SkCopyPixelsMode::kNever == cpm));

@@ -78,6 +78,11 @@ static inline void rect_memset16(uint16_t* dst, uint16_t v, int n, size_t rowByt
     }
 }
 static inline void rect_memset32(uint32_t* dst, uint32_t v, int n, size_t rowBytes, int height) {
+    // One instruction for a tightly packed rectangle. Keep the row loop
+    // for clipped spans, where the gap belongs to other pixels.
+    if (n > 0 && height > 1 && rowBytes == sizeof(v) * n) {
+        return repsto(dst, v, static_cast<size_t>(n) * height);
+    }
     if (small(sizeof(v) * n)) {
         return g_rect_memset32_prev(dst, v, n, rowBytes, height);
     }

@@ -13,13 +13,17 @@ namespace blink {
 namespace scheduler {
 namespace internal {
 
-// Helper lock-free struct to share main state of the process between threads
-// for recording metrics.
+// Lock-free process state shared between scheduler threads.
 // This class should not be used for synchronization between threads.
 struct PLATFORM_EXPORT ProcessState {
   static ProcessState* Get();
 
   std::atomic_bool is_process_backgrounded;
+
+  // Both queues of every EventLoop contribute until the work is dequeued
+  // or abandoned. Only the zero case matters, so an unrelated worker can
+  // cause an extra traversal but never hide work on the calling thread.
+  std::atomic_size_t queued_microtasks{0};
 };
 
 }  // namespace internal

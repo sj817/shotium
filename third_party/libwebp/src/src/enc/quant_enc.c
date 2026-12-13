@@ -761,6 +761,16 @@ static int ReconstructIntra16(VP8EncIterator* WEBP_RESTRICT const it,
   int nz = 0;
   int n;
   int16_t tmp[16][16], dc_tmp[16];
+  // For equal pixels the forward transform produces zero DC and at most
+  // one unit of AC rounding noise. The smallest AC quantizer is 4. Even
+  // with sharpening, that noise always quantizes to zero.
+  if (enc->method == 2 && !enc->do_search && VP8SSE16x16(src, ref) == 0) {
+    memset(rd->y_dc_levels, 0, sizeof(rd->y_dc_levels));
+    memset(rd->y_ac_levels, 0, sizeof(rd->y_ac_levels));
+    VP8Copy16x8(ref, yuv_out);
+    VP8Copy16x8(ref + 8 * BPS, yuv_out + 8 * BPS);
+    return 0;
+  }
 
   for (n = 0; n < 16; n += 2) {
     VP8FTransform2(src + VP8Scan[n], ref + VP8Scan[n], tmp[n]);
@@ -916,6 +926,13 @@ static int ReconstructUV(VP8EncIterator* WEBP_RESTRICT const it,
   int nz = 0;
   int n;
   int16_t tmp[8][16];
+  // Only the rate-distortion search stores diffusion errors. The fixed
+  // method-2 scan starts with zero errors and keeps them zero.
+  if (enc->method == 2 && !enc->do_search && VP8SSE16x8(src, ref) == 0) {
+    memset(rd->uv_levels, 0, sizeof(rd->uv_levels));
+    VP8Copy16x8(ref, yuv_out);
+    return 0;
+  }
 
   for (n = 0; n < 8; n += 2) {
     VP8FTransform2(src + VP8ScanUV[n], ref + VP8ScanUV[n], tmp[n]);
@@ -1255,6 +1272,8 @@ static void RefineUsingDistortion(VP8EncIterator* WEBP_RESTRICT const it,
       if (score < best_score) {
         best_mode = mode;
         best_score = score;
+        // DC has the lowest fixed cost. A zero-error DC match is final.
+        if (mode == 0 && score == VP8FixedCostsI16[0] * lambda_d_i16) break;
       }
     }
     if (it->x == 0 || it->y == 0) {
@@ -1269,7 +1288,8 @@ static void RefineUsingDistortion(VP8EncIterator* WEBP_RESTRICT const it,
   }
 
   // Next, evaluate Intra4
-  if (try_both_modes || !is_i16) {
+  // Each 4x4 score is nonnegative. The penalty alone may already lose.
+  if (!is_i16 || (try_both_modes && score_i4 < best_score)) {
     // We don't evaluate the rate here, but just account for it through a
     // constant penalty (i4 mode usually needs more bits compared to i16).
     is_i16 = 0;
@@ -1327,6 +1347,7 @@ static void RefineUsingDistortion(VP8EncIterator* WEBP_RESTRICT const it,
       if (score < best_uv_score) {
         best_mode = mode;
         best_uv_score = score;
+        if (mode == 0 && score == VP8FixedCostsUV[0] * lambda_d_uv) break;
       }
     }
     VP8SetIntraUVMode(it, best_mode);
@@ -1339,6 +1360,29 @@ static void RefineUsingDistortion(VP8EncIterator* WEBP_RESTRICT const it,
 
 //------------------------------------------------------------------------------
 // Entry point
+
+int VP8Requantize(VP8EncIterator* WEBP_RESTRICT const it,
+                  VP8ModeScore* WEBP_RESTRICT const rd) {
+  // SimpleQuantize reads the chosen 4x4 modes directly from the prediction
+  // plane. It does not need the full macroblock luma predictors for those.
+  if (it->mb->type == 1) VP8MakeLuma16Preds(it);
+  VP8MakeChroma8Preds(it);
+  if (it->mb->skip && it->mb->type == 1) {
+    // Zero coefficients reproduce the prediction exactly. Keep both
+    // boundaries for the next block. With no skip signalling, CodeResiduals
+    // must still emit explicit zeros.
+    const uint8_t* const y = it->yuv_p + VP8I16ModeOffsets[it->preds[0]];
+    const uint8_t* const uv = it->yuv_p + VP8UVModeOffsets[it->mb->uv_mode];
+    VP8Copy16x8(y, it->yuv_out + Y_OFF_ENC);
+    VP8Copy16x8(y + 8 * BPS, it->yuv_out + Y_OFF_ENC + 8 * BPS);
+    VP8Copy16x8(uv, it->yuv_out + U_OFF_ENC);
+    if (!it->enc->proba.use_skip_proba) memset(rd, 0, sizeof(*rd));
+    return 1;
+  }
+  SimpleQuantize(it, rd);
+  assert((rd->nz == 0) == it->mb->skip);
+  return rd->nz == 0;
+}
 
 int VP8Decimate(VP8EncIterator* WEBP_RESTRICT const it,
                 VP8ModeScore* WEBP_RESTRICT const rd, VP8RDLevel rd_opt) {

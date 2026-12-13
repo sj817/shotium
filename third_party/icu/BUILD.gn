@@ -4,8 +4,12 @@
 
 import("//build/config/features.gni")
 import("//build/config/host_byteorder.gni")
+import("//build/config/shot_build.gni")
 import("config.gni")
 import("sources.gni")
+
+_pack_shot_data = is_shot_build && !icu_use_data_file &&
+                  icu_data_dir_override == "shot"
 
 if (is_android) {
   import("//build/config/android/rules.gni")
@@ -416,6 +420,10 @@ template("generate_icuuc") {
 
     defines = [ "U_COMMON_IMPLEMENTATION" ]
     deps = [ ":icudata" ]
+    if (_pack_shot_data) {
+      defines += [ "SHOTIUM_PACKED_ICU" ]
+      deps += [ "//third_party/brotli:dec" ]
+    }
 
     if (icu_use_data_file && icu_use_stub_data) {
       sources += [ "source/stubdata/stubdata.cpp" ]
@@ -566,6 +574,19 @@ if (icu_use_data_file) {
       rebase_path(inputs[0], root_build_dir),
       rebase_path(data_assembly, root_build_dir),
     ]
+    if (_pack_shot_data) {
+      _tool = "//third_party/brotli:brotli($host_toolchain)"
+      _brotli = get_label_info(_tool, "root_out_dir") + "/brotli"
+      if (host_os == "win") {
+        _brotli += ".exe"
+      }
+      deps = [ _tool ]
+      inputs += [ _brotli ]
+      args += [
+        "--pack-shot-data",
+        rebase_path(_brotli, root_build_dir),
+      ]
+    }
     if (is_mac || is_ios) {
       args += [ "--mac" ]
     } else if (is_win) {

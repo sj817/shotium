@@ -21,6 +21,7 @@
 #include "src/dsp/lossless_common.h"
 #include "src/enc/backward_references_enc.h"
 #include "src/enc/histogram_enc.h"
+#include "src/enc/picture_csp_enc.h"
 #include "src/enc/vp8i_enc.h"
 #include "src/enc/vp8li_enc.h"
 #include "src/utils/bit_writer_utils.h"
@@ -401,26 +402,84 @@ static int EncoderAnalyze(VP8LEncoder* const enc,
   return 1;
 }
 
-static int EncoderInit(VP8LEncoder* const enc) {
+static int PaletteBits(int size) {
+  if (size <= 4) return size <= 2 ? 3 : 2;
+  return size <= 16 ? 1 : 0;
+}
+
+// Method 0 always uses a detected palette. Once indices are packed,
+// neither the hash chain nor its reference blocks see the original width.
+static int MatchWidth(const VP8LEncoder* enc) {
+  return enc->consume_argb && enc->palette_size > 0
+             ? VP8LSubSampleSize(enc->pic->width, PaletteBits(enc->palette_size))
+             : enc->pic->width;
+}
+
+// A chain search is cheap and effective for flat artwork, but walks
+// scattered memory for every pixel of a dithered palette. Sample the
+// original picture once before the in-place index transform. This only
+// selects the match finder; both encode the same pixels.
+static int UseFastMatches(const VP8LEncoder* enc, int count) {
   const WebPPicture* const pic = enc->pic;
   const int width = pic->width;
+  enum { kSamples = 512 };
+  int i, changes = 0;
+  if (!enc->consume_argb || count < 65536) return 0;
+  if (enc->palette_size == 0) return 1;
+  if (enc->palette_size == 1) return 0;
+  // Both dimensions exceed 1 given the size cutoff and WebP's 16383 limit.
+  for (i = 0; i < kSamples; ++i) {
+    const int step = (width * pic->height - width) / kSamples;
+    const uint32_t* const p = pic->argb + width + i * step;
+    changes += p[0] != p[-1] && p[0] != p[-width];
+  }
+  return changes >= kSamples / 10;
+}
+
+static int EncoderInit(VP8LEncoder* const enc) {
+  const WebPPicture* const pic = enc->pic;
+  const int width = MatchWidth(enc);
   const int height = pic->height;
   const int pix_cnt = width * height;
-  // we round the block size up, so we're guaranteed to have
-  // at most MAX_REFS_BLOCK_PER_IMAGE blocks used:
-  const int refs_block_size = (pix_cnt - 1) / MAX_REFS_BLOCK_PER_IMAGE + 1;
+  const int fast = UseFastMatches(enc, pix_cnt);
+  // Literal runs can encode many rows in a single record. Do not allocate
+  // a fixed fraction of a large picture for their first reference block.
+  const int refs_block_size =
+      fast ? 8192 : (pix_cnt - 1) / MAX_REFS_BLOCK_PER_IMAGE + 1;
   int i;
-  if (!VP8LHashChainInit(&enc->hash_chain, pix_cnt)) return 0;
+  enc->fast_matches = fast;
+  if (!fast && !VP8LHashChainInit(&enc->hash_chain, pix_cnt)) {
+    return 0;
+  }
 
   for (i = 0; i < 4; ++i) VP8LBackwardRefsInit(&enc->refs[i], refs_block_size);
 
   return 1;
 }
 
+// Huffman RLE smoothing changes its input. Keep the original counts.
+// The single-trial encoder uses no color cache and needs the exact
+// data length before emitting pixels. A single symbol uses no bits.
+static uint64_t BuildStreamCode(const uint32_t* population, uint8_t* buf_rle,
+                                HuffmanTree* tree, HuffmanTreeCode* code) {
+  uint32_t scratch[NUM_LITERAL_CODES + NUM_LENGTH_CODES];
+  uint64_t bits = 0;
+  int i, symbols = 0;
+  assert(code->num_symbols <= NUM_LITERAL_CODES + NUM_LENGTH_CODES);
+  WEBP_UNSAFE_MEMCPY(scratch, population, code->num_symbols * sizeof(*scratch));
+  VP8LCreateHuffmanTree(scratch, 15, buf_rle, tree, code);
+  for (i = 0; i < code->num_symbols; ++i) {
+    const uint32_t length = code->code_lengths[i];
+    symbols += length != 0;
+    bits += (uint64_t)length * population[i];
+  }
+  return symbols > 1 ? bits : 0;
+}
+
 // Returns false in case of memory error.
 static int GetHuffBitLengthsAndCodes(
     const VP8LHistogramSet* const histogram_image,
-    HuffmanTreeCode* const huffman_codes) {
+    HuffmanTreeCode* const huffman_codes, uint64_t* const data_bits) {
   int i, k;
   int ok = 0;
   uint64_t total_length_size = 0;
@@ -476,11 +535,20 @@ static int GetHuffBitLengthsAndCodes(
   for (i = 0; i < histogram_image_size; ++i) {
     HuffmanTreeCode* const codes = &huffman_codes[5 * i];
     VP8LHistogram* const histo = histogram_image->histograms[i];
-    VP8LCreateHuffmanTree(histo->literal, 15, buf_rle, huff_tree, codes + 0);
-    VP8LCreateHuffmanTree(histo->red, 15, buf_rle, huff_tree, codes + 1);
-    VP8LCreateHuffmanTree(histo->blue, 15, buf_rle, huff_tree, codes + 2);
-    VP8LCreateHuffmanTree(histo->alpha, 15, buf_rle, huff_tree, codes + 3);
-    VP8LCreateHuffmanTree(histo->distance, 15, buf_rle, huff_tree, codes + 4);
+    uint32_t* const counts[5] = {histo->literal, histo->red, histo->blue,
+                                 histo->alpha, histo->distance};
+    for (k = 0; k < 5; ++k) {
+      if (data_bits != NULL) {
+        *data_bits += BuildStreamCode(counts[k], buf_rle, huff_tree, codes + k);
+      } else {
+        VP8LCreateHuffmanTree(counts[k], 15, buf_rle, huff_tree, codes + k);
+      }
+    }
+    if (data_bits != NULL) {
+      *data_bits += VP8LExtraCost(histo->literal + NUM_LITERAL_CODES,
+                                  NUM_LENGTH_CODES);
+      *data_bits += VP8LExtraCost(histo->distance, NUM_DISTANCE_CODES);
+    }
   }
   ok = 1;
 End:
@@ -676,6 +744,8 @@ static WEBP_INLINE void WriteHuffmanCodeWithExtraBits(
   VP8LPutBits(bw, (bits << depth) | symbol, depth + n_bits);
 }
 
+enum { kStreamChunk = 64 * 1024 };
+
 static int StoreImageToBitMask(VP8LBitWriter* const bw, int width,
                                int histo_bits,
                                const VP8LBackwardRefs* const refs,
@@ -693,7 +763,8 @@ static int StoreImageToBitMask(VP8LBitWriter* const bw, int width,
   const HuffmanTreeCode* codes = huffman_codes + 5 * histogram_ix;
   VP8LRefsCursor c = VP8LRefsCursorInit(refs);
   while (VP8LRefsCursorOk(&c)) {
-    const PixOrCopy* const v = c.cur_pos;
+    const PixOrCopy token = VP8LRefsCursorReadTile(&c, x, width, histo_bits);
+    const PixOrCopy* const v = &token;
     if ((tile_x != (x & tile_mask)) || (tile_y != (y & tile_mask))) {
       tile_x = x & tile_mask;
       tile_y = y & tile_mask;
@@ -703,12 +774,21 @@ static int StoreImageToBitMask(VP8LBitWriter* const bw, int width,
                      0xffff;
       codes = huffman_codes + 5 * histogram_ix;
     }
-    if (PixOrCopyIsLiteral(v)) {
-      static const uint8_t order[] = {1, 2, 0, 3};
-      int k;
-      for (k = 0; k < 4; ++k) {
-        const int code = PixOrCopyLiteral(v, order[k]);
-        WriteHuffmanCode(bw, codes + k, code);
+    if (PixOrCopyIsLiteral(v) || v->mode == kLiteralRun) {
+      const uint32_t* const pixels = VP8LLiterals(refs, v);
+      int i;
+      for (i = 0; i < v->len; ++i) {
+        const uint32_t argb = pixels[i];
+        const int order[] = {1, 2, 0, 3};
+        int k;
+        for (k = 0; k < 4; k += 2) {
+          const int a = (argb >> (8 * order[k])) & 255;
+          const int b = (argb >> (8 * order[k + 1])) & 255;
+          const int bits = codes[k].code_lengths[a];
+          const uint32_t pair = (uint32_t)codes[k].codes[a] |
+                                ((uint32_t)codes[k + 1].codes[b] << bits);
+          VP8LPutBits(bw, pair, bits + codes[k + 1].code_lengths[b]);
+        }
       }
     } else if (PixOrCopyIsCacheIdx(v)) {
       const int code = PixOrCopyCacheIdx(v);
@@ -730,11 +810,32 @@ static int StoreImageToBitMask(VP8LBitWriter* const bw, int width,
       VP8LPutBits(bw, bits, n_bits);
     }
     x += PixOrCopyLength(v);
-    while (x >= width) {
-      x -= width;
-      ++y;
+    if (x >= width) {
+      do {
+        x -= width;
+        ++y;
+      } while (x >= width);
+      // Only the final, single-trial pass can consume input. Literal spans
+      // advance in raster order and copies never look back into the pixels.
+      // Keep the partial word in bw->bits across row boundaries.
+      if (bw->expected && bw->cur - bw->buf >= kStreamChunk) {
+        const size_t bytes = (size_t)(bw->cur - bw->buf);
+        const WebPConsumedRows* const rows =
+            (const WebPConsumedRows*)pic->user_data;
+        if (bw->error) {
+          return WebPEncodingSetError(pic, VP8_ENC_ERROR_OUT_OF_MEMORY);
+        }
+        if (rows != NULL) {
+          // A packed palette occupies fewer source rows.
+          rows->release(rows->context, y * width / pic->width);
+        }
+        if (!pic->writer(bw->buf, bytes, pic)) {
+          return WebPEncodingSetError(pic, VP8_ENC_ERROR_BAD_WRITE);
+        }
+        bw->flushed += bytes;
+        bw->cur = bw->buf;
+      }
     }
-    VP8LRefsCursorNext(&c);
   }
   if (bw->error) {
     return WebPEncodingSetError(pic, VP8_ENC_ERROR_OUT_OF_MEMORY);
@@ -767,6 +868,14 @@ static int EncodeImageNoHuffman(VP8LBitWriter* const bw,
   }
 
   // Calculate backward references from ARGB image.
+  // The fast main stream needs a chain only for its small predictor image.
+  if (hash_chain->size < width * height) {
+    VP8LHashChainClear(hash_chain);
+    if (!VP8LHashChainInit(hash_chain, width * height)) {
+      WebPEncodingSetError(pic, VP8_ENC_ERROR_OUT_OF_MEMORY);
+      goto Error;
+    }
+  }
   if (!VP8LHashChainFill(hash_chain, quality, argb, width, height, low_effort,
                          pic, percent_range / 2, percent)) {
     goto Error;
@@ -793,7 +902,7 @@ static int EncodeImageNoHuffman(VP8LBitWriter* const bw,
 
   // Create Huffman bit lengths and codes for each histogram image.
   assert(histogram_image->size == 1);
-  if (!GetHuffBitLengthsAndCodes(histogram_image, huffman_codes)) {
+  if (!GetHuffBitLengthsAndCodes(histogram_image, huffman_codes, NULL)) {
     WebPEncodingSetError(pic, VP8_ENC_ERROR_OUT_OF_MEMORY);
     goto Error;
   }
@@ -836,6 +945,20 @@ Error:
   return (pic->error_code == VP8_ENC_OK);
 }
 
+static int WriteRiffHeader(const WebPPicture* const pic, size_t data_size) {
+  const size_t vp8l_size = VP8L_SIGNATURE_SIZE + data_size;
+  const size_t riff_size = TAG_SIZE + CHUNK_HEADER_SIZE + vp8l_size +
+                           (vp8l_size & 1);
+  uint8_t riff[RIFF_HEADER_SIZE + CHUNK_HEADER_SIZE + VP8L_SIGNATURE_SIZE] = {
+      'R', 'I', 'F', 'F', 0,   0,   0,
+      0,   'W', 'E', 'B', 'P', 'V', 'P',
+      '8', 'L', 0,   0,   0,   0,   VP8L_MAGIC_BYTE,
+  };
+  PutLE32(riff + TAG_SIZE, (uint32_t)riff_size);
+  PutLE32(riff + RIFF_HEADER_SIZE + TAG_SIZE, (uint32_t)vp8l_size);
+  return pic->writer(riff, sizeof(riff), pic);
+}
+
 // pic and percent are for progress.
 static int EncodeImageInternal(
     VP8LBitWriter* const bw, const uint32_t* const argb,
@@ -844,6 +967,9 @@ static int EncodeImageInternal(
     int* cache_bits, int histogram_bits_in, size_t init_byte_position,
     int* const hdr_size, int* const data_size, const WebPPicture* const pic,
     int percent_range, int* const percent) {
+  // The fast matcher also uses entropy bins for Huffman clustering. This
+  // effort setting only affects which tiles share codes. Pixels stay exact.
+  const int histogram_quality = hash_chain == NULL ? 99 : quality;
   const uint32_t histogram_image_xysize =
       VP8LSubSampleSize(width, histogram_bits_in) *
       VP8LSubSampleSize(height, histogram_bits_in);
@@ -884,8 +1010,11 @@ static int EncodeImageInternal(
   }
 
   percent_range = remaining_percent / 5;
-  if (!VP8LHashChainFill(hash_chain, quality, argb, width, height, low_effort,
-                         pic, percent_range, percent)) {
+  if (hash_chain == NULL) {
+    assert(low_effort && pic->progress_hook == NULL);
+    *percent += percent_range;
+  } else if (!VP8LHashChainFill(hash_chain, quality, argb, width, height,
+                                 low_effort, pic, percent_range, percent)) {
     goto Error;
   }
   percent_start += percent_range;
@@ -919,6 +1048,9 @@ static int EncodeImageInternal(
 
     for (i_cache = 0; i_cache < (sub_config->do_no_cache ? 2 : 1); ++i_cache) {
       const int cache_bits_tmp = (i_cache == 0) ? cache_bits_best : 0;
+      const int stream = hash_chain == NULL && cache_bits_tmp == 0 &&
+                         config->sub_configs_size == 1 && !sub_config->do_no_cache;
+      uint64_t data_bits = 0;
       int histogram_bits = histogram_bits_in;
       // Speed-up: no need to study the no-cache case if it was already studied
       // in i_cache == 0.
@@ -939,7 +1071,7 @@ static int EncodeImageInternal(
       i_percent_range = i_remaining_percent / 3;
       i_remaining_percent -= i_percent_range;
       if (!VP8LGetHistoImageSymbols(
-              width, height, &refs_array[i_cache], quality, low_effort,
+              width, height, &refs_array[i_cache], histogram_quality, low_effort,
               histogram_bits, cache_bits_tmp, histogram_image, tmp_histo,
               histogram_argb, pic, i_percent_range, percent)) {
         goto Error;
@@ -953,7 +1085,8 @@ static int EncodeImageInternal(
       // latter need to outlive the following call to
       // GetHuffBitLengthsAndCodes().
       if (huffman_codes == NULL ||
-          !GetHuffBitLengthsAndCodes(histogram_image, huffman_codes)) {
+          !GetHuffBitLengthsAndCodes(histogram_image, huffman_codes,
+                                     stream ? &data_bits : NULL)) {
         WebPEncodingSetError(pic, VP8_ENC_ERROR_OUT_OF_MEMORY);
         goto Error;
       }
@@ -1018,6 +1151,19 @@ static int EncodeImageInternal(
           HuffmanTreeCode* const codes = &huffman_codes[i];
           StoreHuffmanCode(bw, huff_tree, tokens, codes);
           ClearHuffmanTreeIfOnlyOneSymbol(codes);
+        }
+      }
+      // All transforms, tile assignments and codes are final for this one
+      // stream. Frame it now to avoid retaining an extra copy of the output.
+      if (stream && !bw->error) {
+        const uint64_t bytes = (bw->cur - bw->buf) +
+                               ((data_bits + bw->used + 7) >> 3);
+        if (bytes >= 2 * kStreamChunk && bytes <= 0xffffffffu - 16) {
+          if (!WriteRiffHeader(pic, (size_t)bytes)) {
+            WebPEncodingSetError(pic, VP8_ENC_ERROR_BAD_WRITE);
+            goto Error;
+          }
+          bw->expected = (size_t)bytes;
         }
       }
       // Store actual literals.
@@ -1132,18 +1278,6 @@ static int ApplyCrossColorFilter(VP8LEncoder* const enc, int width, int height,
 
 // -----------------------------------------------------------------------------
 
-static int WriteRiffHeader(const WebPPicture* const pic, size_t riff_size,
-                           size_t vp8l_size) {
-  uint8_t riff[RIFF_HEADER_SIZE + CHUNK_HEADER_SIZE + VP8L_SIGNATURE_SIZE] = {
-      'R', 'I', 'F', 'F', 0,   0,   0,
-      0,   'W', 'E', 'B', 'P', 'V', 'P',
-      '8', 'L', 0,   0,   0,   0,   VP8L_MAGIC_BYTE,
-  };
-  PutLE32(riff + TAG_SIZE, (uint32_t)riff_size);
-  PutLE32(riff + RIFF_HEADER_SIZE + TAG_SIZE, (uint32_t)vp8l_size);
-  return pic->writer(riff, sizeof(riff), pic);
-}
-
 static int WriteImageSize(const WebPPicture* const pic,
                           VP8LBitWriter* const bw) {
   const int width = pic->width - 1;
@@ -1174,8 +1308,10 @@ static int WriteImage(const WebPPicture* const pic, VP8LBitWriter* const bw,
     return WebPEncodingSetError(pic, VP8_ENC_ERROR_OUT_OF_MEMORY);
   }
 
-  if (!WriteRiffHeader(pic, riff_size, vp8l_size) ||
-      !pic->writer(webpll_data, webpll_size, pic)) {
+  if ((bw->expected && bw->expected != webpll_size) ||
+      (!bw->expected && !WriteRiffHeader(pic, webpll_size)) ||
+      (webpll_size != bw->flushed &&
+       !pic->writer(webpll_data, webpll_size - bw->flushed, pic))) {
     return WebPEncodingSetError(pic, VP8_ENC_ERROR_BAD_WRITE);
   }
 
@@ -1204,7 +1340,7 @@ static void ClearTransformBuffer(VP8LEncoder* const enc) {
 //  enc->use_predict, enc->use_cross_color
 static int AllocateTransformBuffer(VP8LEncoder* const enc, int width,
                                    int height) {
-  const uint64_t image_size = (uint64_t)width * height;
+  const uint64_t image_size = enc->consume_argb ? 0 : (uint64_t)width * height;
   // VP8LResidualImage needs room for 2 scanlines of uint32 pixels with an extra
   // pixel in each, plus 2 regular scanlines of bytes.
   // TODO(skal): Clean up by using arithmetic in bytes instead of words.
@@ -1233,7 +1369,7 @@ static int AllocateTransformBuffer(VP8LEncoder* const enc, int width,
     enc->transform_mem_size = (size_t)mem_size;
     enc->argb_content = kEncoderNone;
   }
-  enc->argb = mem;
+  enc->argb = enc->consume_argb ? enc->pic->argb : mem;
   mem = (uint32_t*)WEBP_ALIGN(mem + image_size);
   enc->argb_scratch = mem;
   mem = (uint32_t*)WEBP_ALIGN(mem + argb_scratch_size);
@@ -1251,7 +1387,7 @@ static int MakeInputImageCopy(VP8LEncoder* const enc) {
   if (!AllocateTransformBuffer(enc, width, height)) return 0;
   if (enc->argb_content == kEncoderARGB) return 1;
 
-  {
+  if (!enc->consume_argb) {
     uint32_t* dst = enc->argb;
     const uint32_t* src = picture->argb;
     int y;
@@ -1395,15 +1531,7 @@ static int MapImageFromPalette(VP8LEncoder* const enc) {
   const int height = pic->height;
   const uint32_t* const palette = enc->palette;
   const int palette_size = enc->palette_size;
-  int xbits;
-
-  // Replace each input pixel by corresponding palette index.
-  // This is done line by line.
-  if (palette_size <= 4) {
-    xbits = (palette_size <= 2) ? 3 : 2;
-  } else {
-    xbits = (palette_size <= 16) ? 1 : 0;
-  }
+  const int xbits = PaletteBits(palette_size);
 
   if (!AllocateTransformBuffer(enc, VP8LSubSampleSize(width, xbits), height)) {
     return 0;
@@ -1622,8 +1750,9 @@ static int EncodeStreamHook(void* input, void* data2) {
     // -------------------------------------------------------------------------
     // Encode and write the transformed image.
     if (!EncodeImageInternal(
-            bw, enc->argb, &enc->hash_chain, enc->refs, enc->current_width,
-            height, quality, low_effort, &crunch_configs[idx], &enc->cache_bits,
+            bw, enc->argb, enc->fast_matches ? NULL : &enc->hash_chain,
+            enc->refs, enc->current_width, height, quality, low_effort,
+            &crunch_configs[idx], &enc->cache_bits,
             enc->histo_bits, byte_position, &hdr_size, &data_size, picture,
             remaining_percent, &percent)) {
       goto Error;
@@ -1666,7 +1795,7 @@ Error:
 
 int VP8LEncodeStream(const WebPConfig* const config,
                      const WebPPicture* const picture,
-                     VP8LBitWriter* const bw_main) {
+                     VP8LBitWriter* const bw_main, int consume_argb) {
   VP8LEncoder* const enc_main = VP8LEncoderNew(config, picture);
   VP8LEncoder* enc_side = NULL;
   CrunchConfig crunch_configs[CRUNCH_CONFIGS_MAX];
@@ -1694,8 +1823,17 @@ int VP8LEncodeStream(const WebPConfig* const config,
 
   // Analyze image (entropy, num_palettes etc)
   if (!EncoderAnalyze(enc_main, crunch_configs, &num_crunch_configs_main,
-                      &red_and_blue_always_zero) ||
-      !EncoderInit(enc_main)) {
+                      &red_and_blue_always_zero)) {
+    WebPEncodingSetError(picture, VP8_ENC_ERROR_OUT_OF_MEMORY);
+    goto Error;
+  }
+  // The caller relinquished a tightly packed raster. Only a single pass
+  // can overwrite it: a second attempt would need the original pixels.
+  enc_main->consume_argb = consume_argb && config->method == 0 &&
+                           config->quality == 100 && num_crunch_configs_main == 1 &&
+                           picture->argb_stride == picture->width &&
+                           picture->progress_hook == NULL;
+  if (!EncoderInit(enc_main)) {
     WebPEncodingSetError(picture, VP8_ENC_ERROR_OUT_OF_MEMORY);
     goto Error;
   }
@@ -1822,7 +1960,7 @@ Error:
 #undef CRUNCH_SUBCONFIGS_MAX
 
 int VP8LEncodeImage(const WebPConfig* const config,
-                    const WebPPicture* const picture) {
+                    const WebPPicture* const picture, int consume_argb) {
   int width, height;
   int has_alpha;
   size_t coded_size;
@@ -1842,6 +1980,9 @@ int VP8LEncodeImage(const WebPConfig* const config,
   // 8 bpp for graphical images.
   initial_size = (config->image_hint == WEBP_HINT_GRAPH) ? width * height
                                                          : width * height * 2;
+  if (consume_argb && initial_size > 2 * kStreamChunk) {
+    initial_size = 2 * kStreamChunk;
+  }
   if (!VP8LBitWriterInit(&bw, initial_size)) {
     WebPEncodingSetError(picture, VP8_ENC_ERROR_OUT_OF_MEMORY);
     goto Error;
@@ -1879,7 +2020,7 @@ int VP8LEncodeImage(const WebPConfig* const config,
   if (!WebPReportProgress(picture, 2, &percent)) goto UserAbort;
 
   // Encode main image stream.
-  if (!VP8LEncodeStream(config, picture, &bw)) goto Error;
+  if (!VP8LEncodeStream(config, picture, &bw, consume_argb)) goto Error;
 
   if (!WebPReportProgress(picture, 99, &percent)) goto UserAbort;
 

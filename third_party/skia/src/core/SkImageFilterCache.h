@@ -17,7 +17,6 @@
 #include <cstddef>
 #include <cstdint>
 
-class SkImageFilter;
 namespace skif { class FilterResult; }
 
 struct SkImageFilterCacheKey {
@@ -51,6 +50,7 @@ struct SkImageFilterCacheKey {
     }
 };
 
+// Scoped to one filtering backend. A completed graph releases all entries together.
 // This cache maps from (filter's unique ID + CTM + clipBounds + src bitmap generation ID) to result
 // NOTE: this is the _specific_ unique ID of the image filter, so refiltering the same image with a
 // copy of the image filter (with exactly the same parameters) will not yield a cache hit.
@@ -61,20 +61,11 @@ public:
     ~SkImageFilterCache() override {}
     static sk_sp<SkImageFilterCache> Create(size_t maxBytes);
 
-    // Whether to create the cache if it doesn't yet exist.
-    enum class CreateIfNecessary : bool { kNo, kYes };
-    static sk_sp<SkImageFilterCache> Get(CreateIfNecessary = CreateIfNecessary::kYes);
-
     // Returns true on cache hit and updates 'result' to be the cached result. Returns false when
     // not in the cache, in which case 'result' is not modified.
     virtual bool get(const SkImageFilterCacheKey& key,
                      skif::FilterResult* result) const = 0;
-    // 'filter' is included in the caching to allow the purging of all of an image filter's cached
-    // results when it is destroyed.
-    virtual void set(const SkImageFilterCacheKey& key, const SkImageFilter* filter,
-                     const skif::FilterResult& result) = 0;
-    virtual void purge() = 0;
-    virtual void purgeByImageFilter(const SkImageFilter*) = 0;
+    virtual void set(const SkImageFilterCacheKey& key, const skif::FilterResult& result) = 0;
     SkDEBUGCODE(virtual int count() const = 0;)
 };
 

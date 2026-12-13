@@ -56,6 +56,7 @@ bool g_factory_called = false;
 
 // This is a purposefully leaky pointer that has ownership of the FontMgr.
 SkFontMgr* g_fontmgr_override = nullptr;
+sk_sp<SkFontMgr> (*g_fontmgr_factory)() = nullptr;
 
 #if BUILDFLAG(IS_ANDROID)
 // https://crbug.com/461659286 Failure to create any font causes crash.
@@ -67,6 +68,9 @@ BASE_FEATURE(kUseAndroidNDKFontAPI, base::FEATURE_DISABLED_BY_DEFAULT);
 namespace skia {
 
 static sk_sp<SkFontMgr> fontmgr_factory() {
+  if (g_fontmgr_factory) {
+    return g_fontmgr_factory();
+  }
   if (g_fontmgr_override) {
     return sk_ref_sp(g_fontmgr_override);
   }
@@ -117,6 +121,12 @@ void OverrideDefaultSkFontMgr(sk_sp<SkFontMgr> fontmgr) {
 
   SkSafeUnref(g_fontmgr_override);
   g_fontmgr_override = fontmgr.release();
+  g_fontmgr_factory = nullptr;
+}
+
+void OverrideDefaultSkFontMgrFactory(sk_sp<SkFontMgr> (*factory)()) {
+  OverrideDefaultSkFontMgr(nullptr);
+  g_fontmgr_factory = factory;
 }
 
 sk_sp<SkTypeface> MakeTypefaceFromName(const char* name, SkFontStyle style) {

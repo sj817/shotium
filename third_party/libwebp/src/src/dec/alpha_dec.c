@@ -13,6 +13,7 @@
 
 #include <assert.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "src/dec/alphai_dec.h"
 #include "src/dec/vp8_dec.h"
@@ -132,7 +133,7 @@ WEBP_NODISCARD static int ALPHDecode(VP8Decoder* const dec, int row,
     int y;
     const uint8_t* prev_line = dec->alpha_prev_line;
     const uint8_t* deltas = dec->alpha_data + ALPHA_HEADER_LEN + row * width;
-    uint8_t* dst = dec->alpha_plane + row * width;
+    uint8_t* dst = dec->alpha_plane + (row - alph_dec->output_start) * width;
     assert(deltas <= &dec->alpha_data[dec->alpha_data_size]);
     assert(WebPUnfilters[alph_dec->filter] != NULL);
     for (y = 0; y < num_rows; ++y) {
@@ -158,25 +159,26 @@ WEBP_NODISCARD static int ALPHDecode(VP8Decoder* const dec, int row,
 WEBP_NODISCARD static int AllocateAlphaPlane(VP8Decoder* const dec,
                                              const VP8Io* const io) {
   const int stride = io->width;
-  const int height = io->crop_bottom;
+  const int height =
+      dec->stream_alpha ? WEBP_OUTPUT_BATCH_ROWS : io->crop_bottom;
   const uint64_t alpha_size = (uint64_t)stride * height;
-  assert(dec->alpha_plane_mem == NULL);
-  dec->alpha_plane_mem =
+  assert(dec->alpha_plane == NULL);
+  dec->alpha_plane =
       (uint8_t*)WebPSafeMalloc(alpha_size, sizeof(*dec->alpha_plane));
-  if (dec->alpha_plane_mem == NULL) {
+  if (dec->alpha_plane == NULL) {
     return VP8SetError(dec, VP8_STATUS_OUT_OF_MEMORY,
                        "Alpha decoder initialization failed.");
   }
-  dec->alpha_plane = dec->alpha_plane_mem;
   dec->alpha_prev_line = NULL;
   return 1;
 }
 
 void WebPDeallocateAlphaMemory(VP8Decoder* const dec) {
   assert(dec != NULL);
-  WebPSafeFree(dec->alpha_plane_mem);
-  dec->alpha_plane_mem = NULL;
+  WebPSafeFree(dec->alpha_plane);
   dec->alpha_plane = NULL;
+  dec->alpha_prev_line = NULL;
+  dec->is_alpha_decoded = 0;
   ALPHDelete(dec->alph_dec);
   dec->alph_dec = NULL;
 }
@@ -196,6 +198,10 @@ WEBP_NODISCARD const uint8_t* VP8DecompressAlphaRows(VP8Decoder* const dec,
     return NULL;
   }
 
+  if (dec->stream_alpha &&
+      (dec->is_alpha_decoded || num_rows >= WEBP_OUTPUT_BATCH_ROWS)) {
+    return NULL;
+  }
   if (!dec->is_alpha_decoded) {
     if (dec->alph_dec == NULL) {  // Initialize decoder.
       dec->alph_dec = ALPHNew();
@@ -224,6 +230,24 @@ WEBP_NODISCARD const uint8_t* VP8DecompressAlphaRows(VP8Decoder* const dec,
 
     assert(dec->alph_dec != NULL);
     assert(row + num_rows <= height);
+    if (dec->stream_alpha) {
+      ALPHDecoder* const alpha = dec->alph_dec;
+      if (row != alpha->next_row || alpha->pre_processing != 0 ||
+          (alpha->vp8l_dec != NULL && alpha->vp8l_dec->last_row != row)) {
+        goto Error;
+      }
+      if (row != 0) {
+        // Both unfiltering and fancy chroma upsampling can need the last
+        // alpha row of the previous batch. Keep it just before this one.
+        const uint8_t* const previous =
+            alpha->output + (row - 1 - alpha->output_start) * width;
+        WEBP_UNSAFE_MEMMOVE(alpha->output, previous, (size_t)width);
+        dec->alpha_prev_line = alpha->output;
+        alpha->prev_line = alpha->output;
+        alpha->output_start = row - 1;
+      }
+      alpha->next_row = row + num_rows;
+    }
     if (!ALPHDecode(dec, row, num_rows)) goto Error;
 
     if (dec->is_alpha_decoded) {  // finished?
@@ -246,7 +270,7 @@ WEBP_NODISCARD const uint8_t* VP8DecompressAlphaRows(VP8Decoder* const dec,
   }
 
   // Return a pointer to the current decoded row.
-  return dec->alpha_plane + row * width;
+  return dec->alpha_plane + (dec->stream_alpha ? (row != 0) : row) * width;
 
 Error:
   WebPDeallocateAlphaMemory(dec);

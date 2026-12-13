@@ -243,11 +243,17 @@ static int MBAnalyzeBestIntra16Mode(VP8EncIterator* const it) {
   for (mode = 0; mode < max_mode; ++mode) {
     VP8Histogram histo;
     int alpha;
-
-    InitHistogram(&histo);
-    VP8CollectHistogram(it->yuv_in + Y_OFF_ENC,
-                        it->yuv_p + VP8I16ModeOffsets[mode], 0, 16, &histo);
-    alpha = GetAlpha(&histo);
+    const uint8_t* const src = it->yuv_in + Y_OFF_ENC;
+    const uint8_t* const pred = it->yuv_p + VP8I16ModeOffsets[mode];
+    // Identical pixels put every transformed coefficient in bin zero
+    // after abs(coeff) >> 3, giving a last_non_zero (and alpha) of zero.
+    if (VP8SSE16x16(src, pred) == 0) {
+      alpha = 0;
+    } else {
+      InitHistogram(&histo);
+      VP8CollectHistogram(src, pred, 0, 16, &histo);
+      alpha = GetAlpha(&histo);
+    }
     if (IS_BETTER_ALPHA(alpha, best_alpha)) {
       best_alpha = alpha;
       best_mode = mode;
@@ -296,11 +302,15 @@ static int MBAnalyzeBestUVMode(VP8EncIterator* const it) {
   for (mode = 0; mode < max_mode; ++mode) {
     VP8Histogram histo;
     int alpha;
-    InitHistogram(&histo);
-    VP8CollectHistogram(it->yuv_in + U_OFF_ENC,
-                        it->yuv_p + VP8UVModeOffsets[mode], 16, 16 + 4 + 4,
-                        &histo);
-    alpha = GetAlpha(&histo);
+    const uint8_t* const src = it->yuv_in + U_OFF_ENC;
+    const uint8_t* const pred = it->yuv_p + VP8UVModeOffsets[mode];
+    if (VP8SSE16x8(src, pred) == 0) {
+      alpha = 0;
+    } else {
+      InitHistogram(&histo);
+      VP8CollectHistogram(src, pred, 16, 16 + 4 + 4, &histo);
+      alpha = GetAlpha(&histo);
+    }
     if (IS_BETTER_ALPHA(alpha, best_alpha)) {
       best_alpha = alpha;
     }

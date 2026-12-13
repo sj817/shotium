@@ -99,9 +99,29 @@ async function main(os: NativeOS): Promise<void> {
       ['--install', output],
     ];
   }
+  const de265Options = ['-DENABLE_DECODER=OFF', '-DENABLE_SDL=OFF'];
+  if (os === 'win' && cpu === 'x64') {
+    // libde265 checks CPUID before installing the SSE4.1 kernels. clang-cl
+    // needs the ISA flag on their object target, never on the dispatcher.
+    const include = path.join(work, 'de265-x86.cmake');
+    await writeFile(include, [
+      'if(CMAKE_VERSION VERSION_LESS 3.19)',
+      '  set(ENABLE_SIMD OFF CACHE BOOL "" FORCE)',
+      'else()',
+      '  cmake_language(DEFER CALL target_compile_options x86_sse PRIVATE /clang:-msse4.1)',
+      'endif()',
+      '',
+    ].join('\n'));
+    de265Options.push('-DENABLE_SIMD=ON', '-DCMAKE_PROJECT_libde265_INCLUDE:FILEPATH=' + include,
+      '-DCMAKE_CXX_FLAGS_RELEASE=/O2 /Ob2 /Gy /Gw /DNDEBUG');
+  } else {
+    de265Options.push('-DENABLE_SIMD=OFF');
+  }
   const commands = [
-    ...build('de265', de265, ['-DENABLE_DECODER=OFF', '-DENABLE_SDL=OFF', '-DENABLE_SIMD=OFF']),
+    ...build('de265', de265, de265Options),
     ...build('heif', heif, [
+      // Prefer size for the container parser. The pixel decoder stays at /O2.
+      ...(os === 'win' ? ['-DCMAKE_CXX_FLAGS_RELEASE=/clang:-Oz /Gy /Gw /DNDEBUG'] : []),
       '-DCMAKE_PREFIX_PATH=' + install, '-DWITH_LIBDE265=ON', '-DWITH_X265=OFF',
       '-DWITH_X264=OFF', '-DWITH_OpenH264_DECODER=OFF', '-DWITH_AOM_ENCODER=OFF',
       '-DWITH_AOM_DECODER=OFF', '-DWITH_LIBSHARPYUV=OFF', '-DWITH_EXAMPLES=OFF',

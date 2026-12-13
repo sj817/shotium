@@ -23,6 +23,10 @@ SK_API sk_sp<SkFontMgr> DefaultFontMgr();
 // called for the first time in the process.
 SK_API void OverrideDefaultSkFontMgr(sk_sp<SkFontMgr> fontmgr);
 
+// As above, but construct the singleton on the first calling thread. The
+// factory must outlive that call and must not call DefaultFontMgr itself.
+SK_API void OverrideDefaultSkFontMgrFactory(sk_sp<SkFontMgr> (*factory)());
+
 // Returns a default SkTypeface returned by a platform-specific SkFontMgr.
 SK_API sk_sp<SkTypeface> DefaultTypeface();
 

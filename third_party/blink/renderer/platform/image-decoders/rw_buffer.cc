@@ -7,13 +7,16 @@
 #include <algorithm>
 #include <atomic>
 #include <new>
+#include <utility>
 
 #include "base/atomic_ref_count.h"
 #include "base/check.h"
 #include "base/check_op.h"
 #include "base/containers/span.h"
+#include "base/files/memory_mapped_file.h"
 #include "base/memory/raw_ptr.h"
 #include "third_party/blink/renderer/platform/wtf/allocator/partitions.h"
+#include "third_party/blink/renderer/platform/wtf/vector.h"
 
 namespace blink {
 
@@ -28,11 +31,19 @@ struct RWBuffer::BufferBlock {
   raw_ptr<RWBuffer::BufferBlock> next_;  // updated by the writer
   size_t used_;                          // updated by the writer
   const size_t capacity_;
+  // A transferred file body stays with its block until the last snapshot
+  // dies, just like bytes stored directly after a normal block.
+  Vector<char> storage_;
+  std::unique_ptr<base::MemoryMappedFile> mapping_;
 
   explicit BufferBlock(size_t capacity)
       : next_(nullptr), used_(0), capacity_(capacity) {}
 
   base::span<uint8_t> Buffer() {
+    CHECK(!mapping_);
+    if (!storage_.empty()) {
+      return base::as_writable_byte_span(storage_);
+    }
     // SAFETY: The Alloc() function (in RWBuffer::BufferBlock or
     // RWBuffer::BufferHead) allocates an extra `capacity_` bytes at the end of
     // the object.
@@ -43,6 +54,9 @@ struct RWBuffer::BufferBlock {
         base::unchecked, reinterpret_cast<uint8_t*>(this + 1), capacity_));
   }
   base::span<const uint8_t> Buffer() const {
+    if (mapping_) {
+      return mapping_->bytes();
+    }
     return const_cast<RWBuffer::BufferBlock*>(this)->Buffer();
   }
 
@@ -59,6 +73,9 @@ struct RWBuffer::BufferBlock {
   // uses capacity_ to know how many bytes it can read.
   size_t Append(base::span<const uint8_t> src) {
     Validate();
+    if (used_ == capacity_) {
+      return 0;
+    }
     auto available_buffer = Buffer().subspan(used_);
     const size_t amount = std::min(available_buffer.size(), src.size());
     available_buffer.copy_prefix_from(src.first(amount));
@@ -275,6 +292,45 @@ RWBuffer::~RWBuffer() {
     tail_ = nullptr;
     head_.ExtractAsDangling()->unref();
   }
+}
+
+void RWBuffer::AdoptHead(size_t size) {
+  CHECK(!head_);
+  CHECK_GT(size, 0u);
+  void* buffer = Partitions::BufferMalloc(sizeof(BufferHead),
+                                          "blink::RWBuffer::BufferHead");
+  head_ = new (buffer) BufferHead(size);
+  tail_ = &head_->block_;
+  total_used_ = tail_->used_ = size;
+}
+
+void RWBuffer::Adopt(Vector<Vector<char>>&& blocks) {
+  CHECK(!head_);
+  CHECK(!blocks.empty());
+  for (auto& bytes : blocks) {
+    // Readers can see the full capacity of every non-final block. Use only
+    // the received prefix, even when the allocation has room for more.
+    const size_t size = bytes.size();
+    if (!head_) {
+      AdoptHead(size);
+    } else {
+      CHECK_GT(size, 0u);
+      void* buffer = Partitions::BufferMalloc(sizeof(BufferBlock),
+                                              "blink::RWBuffer::BufferBlock");
+      tail_->next_ = new (buffer) BufferBlock(size);
+      tail_ = tail_->next_;
+      tail_->used_ = size;
+      total_used_ += size;
+    }
+    tail_->storage_ = std::move(bytes);
+  }
+  Validate();
+}
+
+void RWBuffer::Adopt(std::unique_ptr<base::MemoryMappedFile> mapping) {
+  AdoptHead(mapping->length());
+  tail_->mapping_ = std::move(mapping);
+  Validate();
 }
 
 // It is important that we always completely fill the current block before

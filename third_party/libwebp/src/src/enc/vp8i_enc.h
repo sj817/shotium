@@ -471,6 +471,9 @@ int VP8EncAnalyze(VP8Encoder* const enc);
 // in quant.c
 // Sets up segment's quantization values, 'base_quant' and filter strengths.
 void VP8SetSegmentParams(VP8Encoder* const enc, float quality);
+// Reconstruct method 2's final scan using the full statistics pass's modes.
+int VP8Requantize(VP8EncIterator* WEBP_RESTRICT const it,
+                  VP8ModeScore* WEBP_RESTRICT const rd);
 // Pick best modes and fills the levels. Returns true if skipped.
 int VP8Decimate(VP8EncIterator* WEBP_RESTRICT const it,
                 VP8ModeScore* WEBP_RESTRICT const rd, VP8RDLevel rd_opt);

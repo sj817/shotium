@@ -2100,8 +2100,10 @@ BASE_FEATURE(kStopInBackground,
 #endif
 );
 
-// Reduces the work done during renderer initialization.
-BASE_FEATURE(kStreamlineRendererInit, base::FEATURE_DISABLED_BY_DEFAULT);
+// Shotium replaces the main frame's initial empty document on every capture.
+// Build its empty HTML tree directly. The actual input still goes through
+// OpenForNavigation with the caller's MIME type and charset.
+BASE_FEATURE(kStreamlineRendererInit, base::FEATURE_ENABLED_BY_DEFAULT);
 
 BASE_FEATURE(kSubSampleWindowProxyUsageMetrics,
              base::FEATURE_ENABLED_BY_DEFAULT);

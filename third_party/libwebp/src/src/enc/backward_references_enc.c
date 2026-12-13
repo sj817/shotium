@@ -13,6 +13,7 @@
 #include "src/enc/backward_references_enc.h"
 
 #include <assert.h>
+#include <stdint.h>
 #include <string.h>
 
 #include "src/dsp/cpu.h"
@@ -93,6 +94,7 @@ void VP8LClearBackwardRefs(VP8LBackwardRefs* const refs) {
   refs->tail = &refs->refs;
   refs->last_block = NULL;
   refs->refs = NULL;
+  refs->literals = NULL;
 }
 
 void VP8LBackwardRefsClear(VP8LBackwardRefs* const refs) {
@@ -129,6 +131,7 @@ void VP8LBackwardRefsInit(VP8LBackwardRefs* const refs, int block_size) {
 
 VP8LRefsCursor VP8LRefsCursorInit(const VP8LBackwardRefs* const refs) {
   VP8LRefsCursor c;
+  c.run_offset = 0;
   c.cur_block = refs->refs;
   if (refs->refs != NULL) {
     c.cur_pos = c.cur_block->start;
@@ -174,6 +177,7 @@ static int BackwardRefsClone(const VP8LBackwardRefs* const from,
                              VP8LBackwardRefs* const to) {
   const PixOrCopyBlock* block_from = from->refs;
   VP8LClearBackwardRefs(to);
+  to->literals = from->literals;
   while (block_from != NULL) {
     PixOrCopyBlock* const block_to = BackwardRefsNewBlock(to);
     if (block_to == NULL) return 0;
@@ -890,11 +894,122 @@ static int BackwardRefsWithLocalCache(const uint32_t* const argb,
   return 1;
 }
 
+// Method 0 searches for matches only where the next token can start. The
+// normal chain stores an offset and length for *every* pixel. Instead keep a
+// small set of candidates for each four-pixel prefix, with explicit checks for
+// runs, adjacent lines and the repeat period of the rasterizer's dither.
+enum { kFastBits = 13, kFastWays = 8, kPrefixLength = 4 };
+typedef struct {
+  int position[kFastWays];
+  unsigned last;  // ring index of the newest prefix
+  // Sparse history preserves long-distance repetitions across noisy rows.
+  int sampled;
+} FastBucket;
+
+static WEBP_UBSAN_IGNORE_UNSIGNED_OVERFLOW WEBP_INLINE uint32_t
+FastHash(const uint32_t* argb) {
+  const uint32_t key = (argb[1] ^ (argb[3] * 31u)) * kHashMultiplierHi +
+                       (argb[0] ^ (argb[2] * 13u)) * kHashMultiplierLo;
+  return key >> (32 - kFastBits);
+}
+
+static WEBP_INLINE void Remember(FastBucket* bucket, int pos) {
+  bucket->last = (bucket->last + 1) & (kFastWays - 1);
+  bucket->position[bucket->last] = pos;
+  if ((pos & 127) == 0) bucket->sampled = pos;
+}
+
+static int BackwardReferencesFast(int width, int height, const uint32_t* argb,
+                                  VP8LBackwardRefs* refs) {
+  const int size = width * height;
+  int recent = width * 4;
+  int search_until = 32;
+  int first_literal = 0;
+  int i;
+  FastBucket* const table =
+      (FastBucket*)WebPSafeCalloc(1 << kFastBits, sizeof(*table));
+  if (table == NULL) return 0;
+  VP8LClearBackwardRefs(refs);
+  refs->literals = argb;
+  for (i = 0; i < size && !refs->error;) {
+    const int limit = MaxFindCopyLength(size - i);
+    int length = kPrefixLength - 1;
+    int offset = 0;
+    if (i > 0 && limit >= kPrefixLength) {
+      FastBucket* const bucket = table + FastHash(argb + i);
+      const int spatial[] = {1, width, width * 8, recent, i - bucket->sampled};
+      const int n = sizeof(spatial) / sizeof(*spatial);
+      // A run of literals is expensive to probe deeply on photo noise.
+      const int ways = i < search_until ? kFastWays : 1;
+      int k;
+      for (k = 0; k < n + ways && length < limit; ++k) {
+        const int pos =
+            k < n ? i - spatial[k]
+                  : bucket->position[(bucket->last + kFastWays + n - k) &
+                                     (kFastWays - 1)];
+        if (pos >= 0 && i - pos <= WINDOW_SIZE &&
+            memcmp(argb + pos, argb + i, 2 * sizeof(*argb)) == 0 &&
+            argb[pos + length] == argb[i + length]) {
+          const int len = VP8LVectorMismatch(argb + pos, argb + i, limit);
+          if (len > length) {
+            offset = i - pos;
+            length = len;
+          }
+        }
+      }
+      Remember(bucket, i);
+    }
+    if (!offset) {
+      ++i;
+      if (i < size && i - first_literal < UINT16_MAX) continue;
+    }
+    if (i > first_literal) {
+      PixOrCopy v = PixOrCopyCreateLiteral(argb[first_literal]);
+      if (i - first_literal > 1) {
+        v.mode = kLiteralRun;
+        v.argb_or_distance = first_literal;
+        v.len = (uint16_t)(i - first_literal);
+      }
+      VP8LBackwardRefsCursorAdd(refs, v);
+      if (refs->error) break;
+    }
+    if (offset) {
+      int j;
+      if (offset != width && offset != 1 && offset != width * 8) {
+        recent = offset;
+      }
+      VP8LBackwardRefsCursorAdd(refs, PixOrCopyCreateCopy(offset, length));
+      j = i + 1;
+      if (offset == 1 && length > kFastWays + kPrefixLength) {
+        // A solid run sends every complete prefix to the same bucket.
+        // Only its last kFastWays positions and the latest sample survive.
+        const int skip_to = i + length - kPrefixLength - kFastWays + 1;
+        const int previous_sample = (skip_to - 1) & ~127;
+        if (previous_sample >= j) {
+          table[FastHash(argb + i)].sampled = previous_sample;
+        }
+        j = skip_to;
+      }
+      for (; j < i + length && j + kPrefixLength <= size; ++j) {
+        Remember(table + FastHash(argb + j), j);
+      }
+      i += length;
+      search_until = i + 32;
+    }
+    first_literal = i;
+  }
+  WebPSafeFree(table);
+  return !refs->error;
+}
+
 static VP8LBackwardRefs* GetBackwardReferencesLowEffort(
     int width, int height, const uint32_t* const argb, int* const cache_bits,
     const VP8LHashChain* const hash_chain, VP8LBackwardRefs* const refs_lz77) {
   *cache_bits = 0;
-  if (!BackwardReferencesLz77(width, height, argb, 0, hash_chain, refs_lz77)) {
+  if (hash_chain == NULL) {
+    if (!BackwardReferencesFast(width, height, argb, refs_lz77)) return NULL;
+  } else if (!BackwardReferencesLz77(width, height, argb, 0, hash_chain,
+                                     refs_lz77)) {
     return NULL;
   }
   BackwardReferences2DLocality(width, refs_lz77);

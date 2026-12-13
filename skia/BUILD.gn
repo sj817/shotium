@@ -8,6 +8,7 @@ import("//build/config/features.gni")
 import("//build/config/freetype/freetype.gni")
 import("//build/config/rust.gni")
 import("//build/config/sanitizers/sanitizers.gni")
+import("//build/config/shot_build.gni")
 import("//build/rust/rust_static_library.gni")
 import("//testing/test.gni")
 import("//third_party/skia/gn/shared_sources.gni")
@@ -509,7 +510,10 @@ component("skia") {
 
   if (!is_debug) {
     configs -= [ "//build/config/compiler:default_optimization" ]
-    configs += [ "//build/config/compiler:optimize_max" ]
+    configs += [
+      "//build/config/compiler:optimize_max",
+      "//build/config/compiler:shot_compact",
+    ]
   }
 
   frameworks = []
@@ -885,6 +889,11 @@ skia_source_set("skia_core_and_effects") {
       ]
 
   defines = []
+  if (is_shot_build && (current_cpu == "x64" || current_cpu == "x86")) {
+    # ML4 uses rcp14, which does not round like the SSE2 pipeline. Keep
+    # the pixel-compatible AVX2 implementation on these hosts too.
+    defines += [ "SK_DISABLE_AVX512_OPTS" ]
+  }
   sources = skia_core_sources
   sources += skia_colorfilters_sources
   sources += skia_effects_sources
@@ -915,6 +924,9 @@ skia_source_set("skia_core_and_effects") {
 if (current_cpu == "x86" || current_cpu == "x64") {
   skia_source_set("skia_opts_ml3") {
     sources = skia_opts.ml3_sources
+    if (is_shot_build) {
+      defines = [ "SK_RASTER_PIPELINE_MATCH_SSE2" ]
+    }
     if (!is_win) {
       cflags = [
         "-mavx2",

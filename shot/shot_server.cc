@@ -5,7 +5,6 @@
 #include "shot/shot_server.h"
 
 #include <cstdint>
-#include <deque>
 #include <optional>
 #include <string>
 #include <utility>
@@ -164,7 +163,8 @@ class RequestReader : public base::DelegateSimpleThread::Delegate {
   // base::DelegateSimpleThread::Delegate:
   void Run() override {
     const int code = ReadUntilTheStreamEnds();
-    renderer_->PostTask(FROM_HERE, base::BindOnce(std::move(on_end_), code));
+    renderer_->PostNonNestableTask(FROM_HERE,
+                                    base::BindOnce(std::move(on_end_), code));
   }
 
  private:
@@ -194,8 +194,10 @@ class RequestReader : public base::DelegateSimpleThread::Delegate {
         LOG(ERROR) << "shot: the request stream ended inside a frame";
         return kCaptureExitCode;
       }
-      renderer_->PostTask(FROM_HERE,
-                          base::BindOnce(on_request_, std::move(request_bytes)));
+      // Page load pumps a nested loop, including during the warm-up render.
+      // Keep requests and EOF together on the outer loop in stream order.
+      renderer_->PostNonNestableTask(
+          FROM_HERE, base::BindOnce(on_request_, std::move(request_bytes)));
     }
   }
 
@@ -216,47 +218,32 @@ class RequestHandler {
         output_(std::move(output)),
         default_allow_file_access_(default_allow_file_access),
         quit_(std::move(quit)) {
-    // Armed before the first request rather than after it, so that a worker
-    // the pool started and has not used yet gives back what starting cost it.
-    ArmIdleTimer();
+    idle_timer_.Start(FROM_HERE, kIdleBeforeWarmUp,
+                      base::BindOnce(&RequestHandler::OnStartupIdle,
+                                     base::Unretained(this)));
   }
 
 
   int exit_code() const { return exit_code_; }
 
   void OnRequest(std::vector<uint8_t> bytes) {
-    // Queued, and answered from the queue, rather than answered here. The
-    // renderer pumps a nestable run loop while a page loads, and a request
-    // that arrives during it runs on this thread inside the capture in
-    // progress -- which, answered on the spot, would start a second capture
-    // inside the first and take the worker down. The supervisor keeps one
-    // request in flight per worker, so this is for the caller who pipelines.
-    pending_.push_back(std::move(bytes));
-    if (answering_) {
+    idle_timer_.Stop();
+    purged_ = false;
+    if (!Answer(bytes)) {
+      Finish(kCaptureExitCode);
       return;
     }
-    answering_ = true;
-    while (!pending_.empty()) {
-      const std::vector<uint8_t> next = std::move(pending_.front());
-      pending_.pop_front();
-      idle_timer_.Stop();
-      purged_ = false;
-      if (!Answer(next)) {
-        // stdout is gone, so there is no way to report anything and no
-        // reason to read another request. In practice stdin is gone too and
-        // the reader is about to say so; this is the case where it is not.
-        answering_ = false;
-        Finish(kCaptureExitCode);
-        return;
-      }
-      ArmIdleTimer();
-    }
-    answering_ = false;
+    ArmIdleTimer();
   }
 
   void OnStreamEnd(int code) { Finish(code); }
 
  private:
+  void OnStartupIdle() {
+    WarmUp(*runtime_);
+    ArmIdleTimer();
+  }
+
   void ArmIdleTimer() {
     idle_timer_.Start(FROM_HERE,
                       purged_ ? kIdleBeforeTrim : kIdleBeforePurge,
@@ -385,9 +372,6 @@ class RequestHandler {
   // Which half of the idle sequence has already run since the last request.
   bool purged_ = false;
   int exit_code_ = kSuccessExitCode;
-  // Requests that arrived while one was being answered, in arrival order.
-  std::deque<std::vector<uint8_t>> pending_;
-  bool answering_ = false;
 };
 
 }  // namespace
@@ -399,11 +383,6 @@ int RunServer(ShotRuntime& runtime, bool default_allow_file_access) {
     LOG(ERROR) << "shot: --serve needs stdin and stdout";
     return kUsageExitCode;
   }
-
-  // Before the reader starts, so that the first request finds a process that
-  // has already rendered once. The supervisor's first frame waits in the pipe
-  // meanwhile; it would have waited for the same work inside its own request.
-  WarmUp(runtime);
 
   base::RunLoop run_loop;
   RequestHandler handler(runtime, std::move(output), default_allow_file_access,

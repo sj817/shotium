@@ -194,14 +194,20 @@ static void HistogramSetRemoveHistogram(VP8LHistogramSet* const set, int i) {
 
 // -----------------------------------------------------------------------------
 
-static void HistogramAddSinglePixOrCopy(
-    VP8LHistogram* const histo, const PixOrCopy* const v,
+static void HistogramAddToken(
+    VP8LHistogram* const histo, const VP8LBackwardRefs* refs,
+    const PixOrCopy* const v,
     int (*const distance_modifier)(int, int), int distance_modifier_arg0) {
-  if (PixOrCopyIsLiteral(v)) {
-    ++histo->alpha[PixOrCopyLiteral(v, 3)];
-    ++histo->red[PixOrCopyLiteral(v, 2)];
-    ++histo->literal[PixOrCopyLiteral(v, 1)];
-    ++histo->blue[PixOrCopyLiteral(v, 0)];
+  if (PixOrCopyIsLiteral(v) || v->mode == kLiteralRun) {
+    const uint32_t* const pixels = VP8LLiterals(refs, v);
+    int i;
+    for (i = 0; i < v->len; ++i) {
+      const uint32_t argb = pixels[i];
+      ++histo->alpha[argb >> 24];
+      ++histo->red[(argb >> 16) & 255];
+      ++histo->literal[(argb >> 8) & 255];
+      ++histo->blue[argb & 255];
+    }
   } else if (PixOrCopyIsCacheIdx(v)) {
     const int literal_ix =
         NUM_LITERAL_CODES + NUM_LENGTH_CODES + PixOrCopyCacheIdx(v);
@@ -228,8 +234,8 @@ void VP8LHistogramStoreRefs(const VP8LBackwardRefs* const refs,
                             VP8LHistogram* const histo) {
   VP8LRefsCursor c = VP8LRefsCursorInit(refs);
   while (VP8LRefsCursorOk(&c)) {
-    HistogramAddSinglePixOrCopy(histo, c.cur_pos, distance_modifier,
-                                distance_modifier_arg0);
+    HistogramAddToken(histo, refs, c.cur_pos, distance_modifier,
+                      distance_modifier_arg0);
     VP8LRefsCursorNext(&c);
   }
 }
@@ -618,15 +624,15 @@ static void HistogramBuild(int xsize, int histo_bits,
   assert(histo_bits > 0);
   VP8LHistogramSetClear(image_histo);
   while (VP8LRefsCursorOk(&c)) {
-    const PixOrCopy* const v = c.cur_pos;
+    const PixOrCopy token = VP8LRefsCursorReadTile(&c, x, xsize, histo_bits);
+    const PixOrCopy* const v = &token;
     const int ix = (y >> histo_bits) * histo_xsize + (x >> histo_bits);
-    HistogramAddSinglePixOrCopy(histograms[ix], v, NULL, 0);
+    HistogramAddToken(histograms[ix], backward_refs, v, NULL, 0);
     x += PixOrCopyLength(v);
     while (x >= xsize) {
       x -= xsize;
       ++y;
     }
-    VP8LRefsCursorNext(&c);
   }
 }
 

@@ -48,11 +48,18 @@ static int EmitYUV(const VP8Io* const io, WebPDecParams* const p) {
   return io->mb_h;
 }
 
+// The contiguous decoder writes absolute rows. The batched decoder reuses
+// the start of its buffer, including any pending row of fancy upsampling.
+static int OutputRow(const WebPDecParams* const p, int y) {
+  return p->rows != NULL ? y - p->last_y : y;
+}
+
 // Point-sampling U/V sampler.
 static int EmitSampledRGB(const VP8Io* const io, WebPDecParams* const p) {
   WebPDecBuffer* const output = p->output;
   WebPRGBABuffer* const buf = &output->u.RGBA;
-  uint8_t* const dst = buf->rgba + (ptrdiff_t)io->mb_y * buf->stride;
+  uint8_t* const dst =
+      buf->rgba + (ptrdiff_t)OutputRow(p, io->mb_y) * buf->stride;
   WebPSamplerProcessPlane(io->y, io->y_stride, io->u, io->v, io->uv_stride, dst,
                           buf->stride, io->mb_w, io->mb_h,
                           WebPSamplers[output->colorspace]);
@@ -66,7 +73,8 @@ static int EmitSampledRGB(const VP8Io* const io, WebPDecParams* const p) {
 static int EmitFancyRGB(const VP8Io* const io, WebPDecParams* const p) {
   int num_lines_out = io->mb_h;  // a priori guess
   const WebPRGBABuffer* const buf = &p->output->u.RGBA;
-  uint8_t* dst = buf->rgba + (ptrdiff_t)io->mb_y * buf->stride;
+  uint8_t* dst =
+      buf->rgba + (ptrdiff_t)OutputRow(p, io->mb_y) * buf->stride;
   WebPUpsampleLinePairFunc upsample = WebPUpsamplers[p->output->colorspace];
   const uint8_t* cur_y = io->y;
   const uint8_t* cur_u = io->u;
@@ -190,7 +198,8 @@ static int EmitAlphaRGB(const VP8Io* const io, WebPDecParams* const p,
     const WebPRGBABuffer* const buf = &p->output->u.RGBA;
     int num_rows;
     const int start_y = GetAlphaSourceRow(io, &alpha, &num_rows);
-    uint8_t* const base_rgba = buf->rgba + (ptrdiff_t)start_y * buf->stride;
+    uint8_t* const base_rgba =
+        buf->rgba + (ptrdiff_t)OutputRow(p, start_y) * buf->stride;
     uint8_t* const dst = base_rgba + (alpha_first ? 0 : 3);
     const int has_alpha =
         WebPDispatchAlpha(alpha, io->width, mb_w, num_rows, dst, buf->stride);
@@ -640,9 +649,21 @@ static int CustomPut(const VP8Io* io) {
   if (mb_w <= 0 || mb_h <= 0) {
     return 0;
   }
+  if (p->rows != NULL) {
+    const int pending = io->fancy_upsampling && io->mb_y != 0;
+    if (io->mb_y - p->last_y != pending || mb_w != p->output->width ||
+        mb_h > p->output->height - pending ||
+        mb_h > p->rows->height - io->mb_y) {
+      return 0;
+    }
+  }
   num_lines_out = p->emit(io, p);
   if (p->emit_alpha != NULL) {
     p->emit_alpha(io, p, num_lines_out);
+  }
+  if (p->rows != NULL && num_lines_out > 0) {
+    p->rows->put(p->rows->context, p->output->u.RGBA.rgba, mb_w,
+                 num_lines_out);
   }
   p->last_y += num_lines_out;
   return 1;

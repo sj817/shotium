@@ -25,6 +25,17 @@ constexpr size_t kCommitStep = 1 << 20;
 // then some 270 writes rather than 25,000, for a quarter megabyte held.
 constexpr size_t kFileStageBytes = 256 << 10;
 
+bool WriteAll(base::File& file, base::span<const uint8_t> pending) {
+  while (!pending.empty()) {
+    const std::optional<size_t> wrote = file.WriteAtCurrentPos(pending);
+    if (!wrote.has_value() || *wrote == 0) {
+      return false;
+    }
+    pending = pending.subspan(*wrote);
+  }
+  return true;
+}
+
 size_t RoundUp(size_t bytes, size_t to) {
   return (bytes + to - 1) / to * to;
 }
@@ -109,13 +120,17 @@ Bytes::Writer::Writer(size_t capacity) {
   if (capacity == 0) {
     return;
   }
-  // Small screenshots usually encode to a few kilobytes. Reserving virtual
-  // address space and committing a megabyte for each one costs more than a
-  // growable buffer; keep the page-backed writer for large outputs.
+  // For small captures defer the reservation until the encoded bytes
+  // actually outgrow a small buffer. Photographs can still be several MB.
   if (capacity <= (16u << 20)) {
+    pending_capacity_ = capacity;
     heap_.reserve(std::min(capacity, size_t{64} << 10));
     return;
   }
+  ReservePages(capacity);
+}
+
+void Bytes::Writer::ReservePages(size_t capacity) {
   const size_t granularity =
       partition_alloc::internal::PageAllocationGranularity();
   reserved_ = RoundUp(capacity, granularity);
@@ -145,6 +160,13 @@ Bytes::Writer::~Writer() {
 
 bool Bytes::Writer::Append(base::span<const uint8_t> bytes) {
   if (file_.IsValid()) {
+    if (bytes.size() >= kFileStageBytes) {
+      if (!Flush() || !WriteAll(file_, bytes)) {
+        return false;
+      }
+      size_ += bytes.size();
+      return true;
+    }
     while (!bytes.empty()) {
       const size_t take = std::min(kFileStageBytes - stage_.size(), bytes.size());
       const base::span<const uint8_t> part = bytes.first(take);
@@ -157,7 +179,11 @@ bool Bytes::Writer::Append(base::span<const uint8_t> bytes) {
     }
     return true;
   }
-  if (pages_ && size_ + bytes.size() > reserved_ && !MoveToHeap()) {
+  const size_t needed = size_ + bytes.size();
+  if (needed > (512u << 10) && needed <= pending_capacity_) {
+    ReservePages(std::exchange(pending_capacity_, 0));
+  }
+  if (pages_ && needed > reserved_ && !MoveToHeap()) {
     return false;
   }
   if (!pages_) {
@@ -165,7 +191,6 @@ bool Bytes::Writer::Append(base::span<const uint8_t> bytes) {
     size_ = heap_.size();
     return true;
   }
-  const size_t needed = size_ + bytes.size();
   if (needed > committed_) {
     const size_t page = partition_alloc::internal::SystemPageSize();
     const size_t commit_to =
@@ -179,6 +204,11 @@ bool Bytes::Writer::Append(base::span<const uint8_t> bytes) {
       return false;
     }
     committed_ = commit_to;
+    if (!heap_.empty()) {
+      // Promote the prefix once. Subsequent appends never relocate it.
+      PageSpan(pages_, 0, size_).copy_from(heap_);
+      std::vector<uint8_t>().swap(heap_);
+    }
   }
   PageSpan(pages_, size_, bytes.size()).copy_from(bytes);
   size_ = needed;
@@ -198,15 +228,8 @@ bool Bytes::Writer::MoveToHeap() {
 }
 
 bool Bytes::Writer::Flush() {
-  // base::File::WriteAtCurrentPos may write less than asked, so loop; a
-  // short write of zero is the disk saying no.
-  base::span<const uint8_t> pending = stage_;
-  while (!pending.empty()) {
-    const std::optional<size_t> wrote = file_.WriteAtCurrentPos(pending);
-    if (!wrote.has_value() || *wrote == 0) {
-      return false;
-    }
-    pending = pending.subspan(*wrote);
+  if (!WriteAll(file_, stage_)) {
+    return false;
   }
   stage_.clear();
   return true;

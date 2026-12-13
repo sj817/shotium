@@ -19,6 +19,7 @@ buildflag_header("buildflags") {
 }
 
 blink_core_sources("animation") {
+  configs += [ "//build/config/compiler:shot_compact" ]
   if (use_shot_jumbo_build) {
     # IsCompatible() collides with the same-named file-scope helper in a
     # sibling interpolation type.

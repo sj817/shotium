@@ -178,6 +178,7 @@ component("boringssl") {
     configs -= [ "//build/config/compiler:default_optimization" ]
     configs += [ "//build/config/compiler:optimize_max" ]
   }
+  configs += [ "//build/config/compiler:shot_compact" ]
 
   if (is_linux && is_component_build) {
     version_script = "boringssl.map"

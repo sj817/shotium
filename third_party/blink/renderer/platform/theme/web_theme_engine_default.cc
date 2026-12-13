@@ -18,6 +18,7 @@
 #include "ui/gfx/color_palette.h"
 #include "ui/native_theme/features/native_theme_features.h"
 #include "ui/native_theme/native_theme.h"
+#include "ui/native_theme/native_theme_fluent.h"
 #include "ui/native_theme/overlay_scrollbar_constants.h"
 
 namespace blink {
@@ -189,6 +190,15 @@ WebThemeEngineDefault::WebThemeEngineDefault() = default;
 WebThemeEngineDefault::~WebThemeEngineDefault() = default;
 
 gfx::Size WebThemeEngineDefault::GetSize(WebThemeEngine::Part part) {
+#if defined(USE_AURA)
+  // Even with scrollbars hidden, first layout measures a hypothetical
+  // track. Fluent's track width is independent of OS colours and overlay
+  // preferences. Avoid subscribing to OS changes just to read that size.
+  if (part == WebThemeEngine::kPartScrollbarVerticalTrack &&
+      ui::IsFluentScrollbarEnabled()) {
+    return gfx::Size(ui::NativeThemeFluent::kScrollbarThickness, 0);
+  }
+#endif
   ui::NativeTheme::ExtraParams extra;
   ui::NativeTheme::Part native_theme_part = NativeThemePart(part);
   return ui::NativeTheme::GetInstanceForWeb()->GetPartSize(

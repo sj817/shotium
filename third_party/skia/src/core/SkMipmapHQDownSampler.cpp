@@ -375,6 +375,36 @@ template <typename F> void downsample_3_3(void* dst, const void* src, size_t src
 }
 
 
+// Sum each channel without rounding between the horizontal and vertical taps.
+// Each half of a 32-bit lane holds one channel, at most 8 * 255.
+template <int Y, void Tail(void*, const void*, size_t, int)>
+void downsample_pairs_8888(void* dst, const void* src, size_t srcRB, int count) {
+    auto* d = static_cast<uint32_t*>(dst);
+    const auto* p = static_cast<const uint8_t*>(src);
+    using Row = skvx::Vec<8, uint32_t>;
+    while (count >= 4) {
+        auto reduce = [&](auto expand) {
+            auto a = expand(Row::Load(p));
+            auto b = expand(Row::Load(p + srcRB));
+            auto sum = a + b;
+            if constexpr (Y == 3) {
+                sum += b + expand(Row::Load(p + 2 * srcRB));
+            }
+            return skvx::shuffle<0,2,4,6>(sum) + skvx::shuffle<1,3,5,7>(sum);
+        };
+        auto rb = reduce([](Row x) { return x & 0x00ff00ffu; });
+        auto ga = reduce([](Row x) { return (x >> 8) & 0x00ff00ffu; });
+        auto pixels = ((rb >> Y) & 0x00ff00ffu) | ((ga << (8 - Y)) & 0xff00ff00u);
+        pixels.store(d);
+        p += 32;
+        d += 4;
+        count -= 4;
+    }
+    if (count) {
+        Tail(d, p, srcRB, count);
+    }
+}
+
 typedef void FilterProc(void*, const void* srcPtr, size_t srcRB, int count);
 
 struct HQDownSampler : SkMipmapDownSampler {
@@ -454,8 +484,8 @@ std::unique_ptr<SkMipmapDownSampler> SkMipmap::MakeDownSampler(const SkPixmap& r
             proc_1_2 = downsample_1_2<ColorTypeFilter_8888>;
             proc_1_3 = downsample_1_3<ColorTypeFilter_8888>;
             proc_2_1 = downsample_2_1<ColorTypeFilter_8888>;
-            proc_2_2 = downsample_2_2<ColorTypeFilter_8888>;
-            proc_2_3 = downsample_2_3<ColorTypeFilter_8888>;
+            proc_2_2 = downsample_pairs_8888<2, downsample_2_2<ColorTypeFilter_8888>>;
+            proc_2_3 = downsample_pairs_8888<3, downsample_2_3<ColorTypeFilter_8888>>;
             proc_3_1 = downsample_3_1<ColorTypeFilter_8888>;
             proc_3_2 = downsample_3_2<ColorTypeFilter_8888>;
             proc_3_3 = downsample_3_3<ColorTypeFilter_8888>;

@@ -299,6 +299,25 @@ jpeg_fill_bit_buffer(bitread_working_state *state,
   /* We fail to do so only if we hit a marker or are forced to suspend. */
 
   if (cinfo->unread_marker == 0) {      /* cannot advance past a marker */
+#if BIT_BUF_SIZE == 64 && MIN_GET_BITS == 57 && defined(__clang__) && \
+    defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+    /* Refill by the same whole bytes as the loop below. Any potential
+     * marker or stuffed byte, even in the unused part, takes the usual path.
+     */
+    if (bytes_in_buffer >= 8 && (unsigned)bits_left < MIN_GET_BITS) {
+      bit_buf_type word;
+      memcpy(&word, next_input_byte, sizeof(word));
+      if (((~word - 0x0101010101010101ULL) & word & 0x8080808080808080ULL) == 0) {
+        int n = (64 - bits_left) >> 3;
+        word = __builtin_bswap64(word);
+        get_buffer = n == 8 ? word :
+          (get_buffer << (n * 8)) | (word >> (64 - n * 8));
+        next_input_byte += n;
+        bytes_in_buffer -= n;
+        bits_left += n * 8;
+      }
+    }
+#endif
     while (bits_left < MIN_GET_BITS) {
       register int c;
 

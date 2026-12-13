@@ -201,10 +201,6 @@ protected:
 
 private:
     friend class SkImageFilter;
-    // For PurgeCache()
-    friend class SkGraphics;
-
-    static void PurgeCache();
 
     // Configuration points for the filter implementation, marked private since they should not
     // need to be invoked by the subclasses. These refer to the node's specific behavior and are

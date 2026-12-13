@@ -3912,6 +3912,10 @@ bool Document::CheckCompletedInternal() {
   if (!ShouldComplete())
     return false;
 
+  // A synchronous layout may have completed the document before the
+  // pending zero-delay check. Do not finish the same load a second time.
+  load_event_delay_timer_.Stop();
+
   // OK, completed. Fire load completion events as needed.
   SetReadyState(kComplete);
   const bool load_event_needed = LoadEventStillNeeded();

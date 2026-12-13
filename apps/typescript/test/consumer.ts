@@ -9,6 +9,7 @@
 // Nothing here runs. It exists to be typechecked, so every line is either a
 // call whose types must line up or an assertion that a type is what it claims.
 
+import cjs = require('@pixel.js/shotium');
 import shotium, {
   Runtime,
   cache,
@@ -35,6 +36,11 @@ import type {
 
 // The default export and the named ones are the same values, which is the
 // whole reason the default exists.
+const _fromRequire: Runtime = cjs.runtime;
+const _fromImport: cjs.Runtime = runtime;
+const _defaultRunning: boolean = shotium.running;
+// @ts-expect-error CommonJS must reject invalid screenshot options too.
+cjs.screenshot(123);
 const _sameRuntime: typeof runtime = shotium.runtime;
 const _sameScreenshot: typeof screenshot = shotium.screenshot;
 const _sameScreenshotTiles: typeof screenshotTiles = shotium.screenshotTiles;

@@ -4,10 +4,8 @@
 // only exists in JavaScript: the addon seam, the queue in front of it, option
 // validation, and the lifecycle the package is shaped around.
 //
-// The package is loaded with require(), not import, on purpose: require() of
-// an ES module is what a CommonJS caller of @shotkit/shotium does, so checking
-// it here is checking that. It needs node 22.12 or 20.19; the workflows pin
-// 22, and a caller on anything older uses await import() instead.
+// Both Node entry points must reach the same runtime, even if one is already
+// in the module cache when the other loads.
 //
 //   pnpm verify:node out/Shot/shotium.exe
 //
@@ -22,6 +20,7 @@ import {chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync
 import {createRequire} from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
+import {pathToFileURL} from 'node:url';
 
 import {cac} from 'cac';
 
@@ -41,10 +40,10 @@ async function main(exeArg: string): Promise<number> {
   const checks = new Checks();
   const check = checks.check.bind(checks);
 
-  // require() of an ES module: node builds the namespace and this is what the
-  // caller sees. If the exports drift -- a rename, a default that is not the
-  // same object as the names -- it shows up here and nowhere else.
-  const shotium = createRequire(import.meta.url)(resolve('apps/typescript')) as Package;
+  // Compare both public entries in the same process before starting Blink.
+  const require = createRequire(import.meta.url);
+  const shotium = require(resolve('apps/typescript')) as Package;
+  const esm = await import(pathToFileURL(resolve('apps/typescript/dist/index.js')).href) as typeof Shotium;
 
   console.log(`shotium package, against ${exe}\n`);
   console.log('== what a CommonJS caller gets ==');
@@ -53,10 +52,16 @@ async function main(exeArg: string): Promise<number> {
   }
   check(shotium.default.runtime === shotium.runtime, 'the default export and the named ones are the same objects');
 
+  check(Object.entries(esm).every(([key, value]) => value === shotium[key as keyof Package]) &&
+        Object.keys(shotium).every(key => key === '__esModule' || Object.hasOwn(esm, key)),
+        'ESM and CommonJS share every export');
+  check(!esm.runtime.running && !Object.keys(require.cache).some(file => path.basename(file) === 'shotium.node'),
+        'neither entry loads the addon before start');
   const request = {file: corpus, viewport: {width: 1248, height: 1320}, allowFileAccess: true};
 
   checks.section('it starts and renders');
   const came = shotium.runtime.start({cacheDir: null});
+  check(esm.default.running && esm.runtime.running, 'the ESM default observes the CommonJS start');
   check(shotium.runtime.running === true, 'the engine is up');
   check(came.running === true && came.cacheDir === null, 'and start() reports what it came up as', JSON.stringify(came));
   // Which engine answered, checked rather than assumed. A checkout that has

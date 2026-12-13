@@ -94,12 +94,11 @@ class LiteralBufferBase {
     UNSAFE_BUFFERS(*end_++) = val;
   }
 
-  template <typename OtherT, blink::wtf_size_t kOtherSize>
-
-  void AppendLiteralImpl(const LiteralBufferBase<OtherT, kOtherSize>& val) {
+  template <typename OtherT>
+  void AppendLiteralImpl(base::span<const OtherT> val) {
     static_assert(sizeof(T) >= sizeof(OtherT),
                   "T is not big enough to contain OtherT");
-    blink::wtf_size_t count = val.size();
+    const auto count = base::checked_cast<blink::wtf_size_t>(val.size());
     blink::wtf_size_t new_size =
         (base::CheckedNumeric<blink::wtf_size_t>(size()) + count).ValueOrDie();
     if (capacity() < new_size) {
@@ -108,7 +107,7 @@ class LiteralBufferBase {
     // SAFETY: The `Grow()` call above ensures that there is enough capacity to
     // append `count` characters, or the program would have crashed due to
     // overflow.
-    UNSAFE_BUFFERS(end_ = std::ranges::copy(base::span(val), end_.get()).out);
+    UNSAFE_BUFFERS(end_ = std::ranges::copy(val, end_.get()).out);
   }
 
   template <blink::wtf_size_t kOtherInlineSize>
@@ -305,7 +304,19 @@ class UCharLiteralBuffer : public LiteralBufferBase<UChar, kInlineSize> {
 
   template <blink::wtf_size_t kOtherSize>
   void AppendLiteral(const LCharLiteralBuffer<kOtherSize>& val) {
-    this->AppendLiteralImpl(val);
+    this->AppendLiteralImpl(base::span(val));
+  }
+
+  template <typename Char>
+  void AppendRun(base::span<const Char> chars) {
+    this->AppendLiteralImpl(chars);
+    if constexpr (sizeof(Char) > 1) {
+      UChar bits = 0;
+      for (auto c : chars) {
+        bits |= c;
+      }
+      bitwise_or_all_chars_ |= bits;
+    }
   }
 
   blink::String AsString() const {

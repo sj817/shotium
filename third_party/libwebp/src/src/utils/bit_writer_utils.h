@@ -106,10 +106,13 @@ typedef struct {
   // failure has happened during bit writing. A value of 0 indicates successful
   // writing of bits.
   int error;
+  // A single-pass image may send complete words to the destination early.
+  size_t expected;
+  size_t flushed;
 } VP8LBitWriter;
 
 static WEBP_INLINE size_t VP8LBitWriterNumBytes(const VP8LBitWriter* const bw) {
-  return (bw->cur - bw->buf) + ((bw->used + 7) >> 3);
+  return bw->flushed + (bw->cur - bw->buf) + ((bw->used + 7) >> 3);
 }
 
 // Returns false in case of memory allocation error.

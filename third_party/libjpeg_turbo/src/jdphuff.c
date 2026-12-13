@@ -25,6 +25,7 @@
 #define JPEG_INTERNALS
 #include "jinclude.h"
 #include "jpeglib.h"
+#include "jrows.h"
 #include "jdhuff.h"             /* Declarations shared with jd*huff.c */
 #include <limits.h>
 
@@ -59,6 +60,9 @@ typedef struct {
   d_derived_tbl *derived_tbls[NUM_HUFF_TBLS];
 
   d_derived_tbl *ac_derived_tbl; /* active table during an AC scan */
+  /* Used only while applying complete scans to a batch in jrows.c. */
+  JBLOCKROW first;
+  unsigned long long *masks;
 } phuff_entropy_decoder;
 
 typedef phuff_entropy_decoder *phuff_entropy_ptr;
@@ -357,6 +361,13 @@ decode_mcu_DC_first(j_decompress_ptr cinfo, JBLOCKROW *MCU_data)
 }
 
 
+/* Only the complete-scan path builds the AC table.  At a buffer boundary
+ * keep the normal refill and suspension checks, even on a short code.
+ */
+#define SHORT_AC_CODE() \
+  (bits_left >= HUFF_LOOKAHEAD && entropy->masks ? \
+   tbl->ac[PEEK_BITS(HUFF_LOOKAHEAD)] : 0)
+
 /*
  * MCU decoding for AC initial scan (either spectral selection,
  * or first pass of successive approximation).
@@ -401,29 +412,41 @@ decode_mcu_AC_first(j_decompress_ptr cinfo, JBLOCKROW *MCU_data)
       tbl = entropy->ac_derived_tbl;
 
       for (k = cinfo->Ss; k <= Se; k++) {
-        HUFF_DECODE(s, br_state, tbl, return FALSE, label2);
-        r = s >> 4;
-        s &= 15;
-        if (s) {
+        int code = SHORT_AC_CODE();
+        if (code) {
+          DROP_BITS((code & 7) + 1);
+          if (code & 8) {
+            EOBRUN = code >> 8;
+            break;
+          }
+          k += (code >> 4) & 15;
+          s = (signed char)(code >> 8);
+        } else {
+          HUFF_DECODE(s, br_state, tbl, return FALSE, label2);
+          r = s >> 4;
+          s &= 15;
+          if (!s) {
+            if (r == 15) {      /* ZRL */
+              k += 15;
+              continue;
+            }
+            EOBRUN = 1 << r;
+            if (r) {
+              CHECK_BIT_BUFFER(br_state, r, return FALSE);
+              EOBRUN += GET_BITS(r);
+            }
+            EOBRUN--;
+            break;
+          }
           k += r;
           CHECK_BIT_BUFFER(br_state, s, return FALSE);
           r = GET_BITS(s);
           s = HUFF_EXTEND(r, s);
-          /* Scale and output coefficient in natural (dezigzagged) order */
-          (*block)[jpeg_natural_order[k]] = (JCOEF)LEFT_SHIFT(s, Al);
-        } else {
-          if (r == 15) {        /* ZRL */
-            k += 15;            /* skip 15 zeroes in band */
-          } else {              /* EOBr, run length is 2^r + appended bits */
-            EOBRUN = 1 << r;
-            if (r) {            /* EOBr, r > 0 */
-              CHECK_BIT_BUFFER(br_state, r, return FALSE);
-              r = GET_BITS(r);
-              EOBRUN += r;
-            }
-            EOBRUN--;           /* this band is processed at this moment */
-            break;              /* force end-of-band */
-          }
+        }
+        (*block)[jpeg_natural_order[k]] = (JCOEF)LEFT_SHIFT(s, Al);
+        if (entropy->masks) {
+          if (k > Se || (*block)[jpeg_natural_order[k]] == 0) return FALSE;
+          entropy->masks[block - entropy->first] |= 1ULL << k;
         }
       }
 
@@ -498,6 +521,21 @@ decode_mcu_DC_refine(j_decompress_ptr cinfo, JBLOCKROW *MCU_data)
  * MCU decoding for AC successive approximation refinement scan.
  */
 
+/* Zigzag positions with a coefficient awaiting refinement. In the normal
+ * streaming decoder, rebuild from the block so a suspended MCU can retry
+ * after undoing its new coefficients. In jrows.c the complete input cannot
+ * suspend: previous scans already built the mask for this batch.
+ */
+static unsigned long long nonzero_positions(const JCOEF *coef, int start,
+                                            int end)
+{
+  unsigned long long bits = 0;
+  int k;
+  for (k = start; k <= end; k++)
+    bits |= (unsigned long long)(coef[jpeg_natural_order[k]] != 0) << k;
+  return bits;
+}
+
 METHODDEF(boolean)
 decode_mcu_AC_refine(j_decompress_ptr cinfo, JBLOCKROW *MCU_data)
 {
@@ -513,6 +551,7 @@ decode_mcu_AC_refine(j_decompress_ptr cinfo, JBLOCKROW *MCU_data)
   d_derived_tbl *tbl;
   int num_newnz;
   int newnz_pos[DCTSIZE2];
+  unsigned long long positions;
 
   /* Process restart marker if needed; may have to suspend */
   if (cinfo->restart_interval) {
@@ -543,58 +582,80 @@ decode_mcu_AC_refine(j_decompress_ptr cinfo, JBLOCKROW *MCU_data)
 
     /* initialize coefficient loop counter to start of band */
     k = cinfo->Ss;
+    if (entropy->masks) {
+      positions = entropy->masks[block - entropy->first] &
+                  (~0ULL << k) & (~0ULL >> (63 - Se));
+    } else {
+      positions = nonzero_positions(*block, k, Se);
+    }
 
     if (EOBRUN == 0) {
       for (; k <= Se; k++) {
-        HUFF_DECODE(s, br_state, tbl, goto undoit, label3);
-        r = s >> 4;
-        s &= 15;
-        if (s) {
-          if (s != 1)           /* size of new coef should always be 1 */
-            WARNMS(cinfo, JWRN_HUFF_BAD_CODE);
-          CHECK_BIT_BUFFER(br_state, 1, goto undoit);
-          if (GET_BITS(1))
-            s = p1;             /* newly nonzero coef is positive */
-          else
-            s = m1;             /* newly nonzero coef is negative */
-        } else {
-          if (r != 15) {
-            EOBRUN = 1 << r;    /* EOBr, run length is 2^r + appended bits */
-            if (r) {
-              CHECK_BIT_BUFFER(br_state, r, goto undoit);
-              r = GET_BITS(r);
-              EOBRUN += r;
-            }
-            break;              /* rest of block is handled by EOB logic */
+        int code = SHORT_AC_CODE();
+        if (code) {
+          DROP_BITS((code & 7) + 1);
+          if (code & 8) {
+            EOBRUN = 1 + (code >> 8);
+            break;
           }
-          /* note s = 0 for processing ZRL */
+          s = (code & 0x8000) ? m1 : p1;
+          r = (code >> 4) & 15;
+        } else {
+          HUFF_DECODE(s, br_state, tbl, goto undoit, label3);
+          r = s >> 4;
+          s &= 15;
+          if (s) {
+            if (s != 1)           /* size of new coef should always be 1 */
+              WARNMS(cinfo, JWRN_HUFF_BAD_CODE);
+            CHECK_BIT_BUFFER(br_state, 1, goto undoit);
+            if (GET_BITS(1))
+              s = p1;             /* newly nonzero coef is positive */
+            else
+              s = m1;             /* newly nonzero coef is negative */
+          } else {
+            if (r != 15) {
+              EOBRUN = 1 << r;    /* EOBr, run length is 2^r + appended bits */
+              if (r) {
+                CHECK_BIT_BUFFER(br_state, r, goto undoit);
+                r = GET_BITS(r);
+                EOBRUN += r;
+              }
+              break;              /* rest of block is handled by EOB logic */
+            }
+            /* note s = 0 for processing ZRL */
+          }
         }
         /* Advance over already-nonzero coefs and r still-zero coefs,
          * appending correction bits to the nonzeroes.  A correction bit is 1
          * if the absolute value of the coefficient must be increased.
          */
-        do {
-          thiscoef = *block + jpeg_natural_order[k];
-          if (*thiscoef != 0) {
-            CHECK_BIT_BUFFER(br_state, 1, goto undoit);
-            if (GET_BITS(1)) {
-              if ((*thiscoef & p1) == 0) { /* do nothing if already set it */
-                if (*thiscoef >= 0)
-                  *thiscoef += (JCOEF)p1;
-                else
-                  *thiscoef += (JCOEF)m1;
-              }
-            }
-          } else {
-            if (--r < 0)
-              break;            /* reached target zero coefficient */
-          }
-          k++;
-        } while (k <= Se);
+        /* Only zero positions reduce the run length. Stop at the next
+         * zero after the run, even when the run is a ZRL.
+         */
+        while (positions) {
+          int next = __builtin_ctzll(positions);
+          int v;
+          if (next > k + r)
+            break;
+          r -= next - k;
+          k = next + 1;
+          positions &= positions - 1;
+          thiscoef = *block + jpeg_natural_order[next];
+          v = *thiscoef;
+          CHECK_BIT_BUFFER(br_state, 1, goto undoit);
+          *thiscoef = (JCOEF)(v + ((GET_BITS(1) & ((v & p1) == 0)) ?
+                                  (v >= 0 ? p1 : m1) : 0));
+        }
+        k += r;
+        if (k > Se) k = Se + 1;
         if (s) {
           int pos = jpeg_natural_order[k];
           /* Output newly nonzero coefficient */
           (*block)[pos] = (JCOEF)s;
+          if (entropy->masks) {
+            if (k > Se) return FALSE;
+            if (cinfo->Al) entropy->masks[block - entropy->first] |= 1ULL << k;
+          }
           /* Remember its position in case we have to suspend */
           newnz_pos[num_newnz++] = pos;
         }
@@ -607,19 +668,14 @@ decode_mcu_AC_refine(j_decompress_ptr cinfo, JBLOCKROW *MCU_data)
        * bit to each already-nonzero coefficient.  A correction bit is 1
        * if the absolute value of the coefficient must be increased.
        */
-      for (; k <= Se; k++) {
-        thiscoef = *block + jpeg_natural_order[k];
-        if (*thiscoef != 0) {
-          CHECK_BIT_BUFFER(br_state, 1, goto undoit);
-          if (GET_BITS(1)) {
-            if ((*thiscoef & p1) == 0) { /* do nothing if already changed it */
-              if (*thiscoef >= 0)
-                *thiscoef += (JCOEF)p1;
-              else
-                *thiscoef += (JCOEF)m1;
-            }
-          }
-        }
+      while (positions) {
+        int v;
+        thiscoef = *block + jpeg_natural_order[__builtin_ctzll(positions)];
+        positions &= positions - 1;
+        v = *thiscoef;
+        CHECK_BIT_BUFFER(br_state, 1, goto undoit);
+        *thiscoef = (JCOEF)(v + ((GET_BITS(1) & ((v & p1) == 0)) ?
+                                (v >= 0 ? p1 : m1) : 0));
       }
       /* Count one block completed in EOB run */
       EOBRUN--;
@@ -645,10 +701,44 @@ undoit:
 }
 
 
-/*
- * Module initialization routine for progressive Huffman entropy decoding.
- */
+/* Track only AC coefficients in this caller-owned group of blocks. */
+GLOBAL(void)
+ShotJpegTrackBlocks(j_decompress_ptr cinfo, JBLOCKROW first,
+                    unsigned long long *masks)
+{
+  phuff_entropy_ptr entropy = (phuff_entropy_ptr)cinfo->entropy;
+  entropy->first = first;
+  entropy->masks = masks;
+  if (cinfo->Ss > 0) {
+    d_derived_tbl *tbl = entropy->ac_derived_tbl;
+    int i;
+    /* A complete short code includes its amplitude or EOB run bits.
+     * Bits 0..2 count bits consumed minus one, bit 3 marks an EOB, 4..7
+     * count leading zeroes, and the high byte holds the signed amplitude
+     * or the remaining EOB count.  Zero falls back to normal decoding,
+     * including ZRL, long codes and invalid refinement sizes.
+     */
+    for (i = 0; i < (1 << HUFF_LOOKAHEAD); i++) {
+      int symbol = tbl->lookup[i];
+      int run = (symbol >> 4) & 15, size = symbol & 15;
+      int extra = size ? size : run;
+      int n = (symbol >> HUFF_LOOKAHEAD) + extra;
+      int code = 0;
+      if (n <= HUFF_LOOKAHEAD && (!cinfo->Ah || size <= 1)) {
+        int value = (i >> (HUFF_LOOKAHEAD - n)) & ((1 << extra) - 1);
+        if (size) {
+          value = HUFF_EXTEND(value, size);
+          code = ((value & 255) << 8) | (run << 4) | (n - 1);
+        } else {
+          code = ((value + (1 << run) - 1) << 8) | 8 | (n - 1);
+        }
+      }
+      tbl->ac[i] = (unsigned short)code;
+    }
+  }
+}
 
+/* Module initialization routine for progressive Huffman entropy decoding. */
 GLOBAL(void)
 jinit_phuff_decoder(j_decompress_ptr cinfo)
 {
@@ -661,6 +751,7 @@ jinit_phuff_decoder(j_decompress_ptr cinfo)
                                 sizeof(phuff_entropy_decoder));
   cinfo->entropy = (struct jpeg_entropy_decoder *)entropy;
   entropy->pub.start_pass = start_pass_phuff_decoder;
+  entropy->masks = NULL;
 
   /* Mark derived tables unallocated */
   for (i = 0; i < NUM_HUFF_TBLS; i++) {

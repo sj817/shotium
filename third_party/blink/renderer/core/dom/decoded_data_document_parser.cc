@@ -34,6 +34,7 @@
 #include "third_party/blink/renderer/core/html/parser/text_resource_decoder.h"
 #include "third_party/blink/renderer/core/xml/document_xslt.h"
 #include "third_party/blink/renderer/platform/instrumentation/tracing/trace_event.h"
+#include "third_party/blink/renderer/platform/wtf/wtf.h"
 
 namespace blink {
 
@@ -64,12 +65,28 @@ void DecodedDataDocumentParser::AppendBytes(base::span<const uint8_t> bytes) {
   if (IsDetached())
     return;
 
+  UpdateDocument(DecodeBytes(bytes));
+}
+
+void DecodedDataDocumentParser::AppendOwnedHTML(std::string bytes) {
+  DCHECK(IsMainThread());
+  if (bytes.empty() || IsStopped()) {
+    return;
+  }
+  String decoded = DecodeBytes(base::as_byte_span(bytes));
+  // Parsing can materialize long attributes, URLs and decoded images while
+  // the decoded string is live. It no longer needs the original bytes.
+  std::string().swap(bytes);
+  UpdateDocument(decoded);
+}
+
+String DecodedDataDocumentParser::DecodeBytes(base::span<const uint8_t> bytes) {
   String auto_detected_charset;
   String decoded = decoder_->Decode(bytes, &auto_detected_charset);
   if (!auto_detected_charset.empty()) {
     GetDocument()->CountUse(WebFeature::kCharsetAutoDetection);
   }
-  UpdateDocument(decoded);
+  return decoded;
 }
 
 void DecodedDataDocumentParser::Flush() {

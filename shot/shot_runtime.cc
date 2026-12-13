@@ -66,14 +66,9 @@
 #include <windows.h>
 #include <wrl/client.h>
 
-#include <algorithm>
 #include <string_view>
 
-#include "base/numerics/safe_conversions.h"
-#include "base/strings/string_util_win.h"
-#include "base/win/scoped_hdc.h"
 #include "third_party/skia/include/core/SkFontMgr.h"
-#include "third_party/blink/public/platform/web_string.h"
 #include "third_party/blink/public/web/win/web_font_rendering.h"
 #include "third_party/skia/include/ports/SkTypeface_win.h"
 #endif
@@ -294,6 +289,10 @@ base::expected<std::unique_ptr<ShotRuntime>, std::string> ShotRuntime::Create(
   std::ignore = thread_cache_enabled;
   stages.Mark("allocator");
 
+  // Select the CPU raster and blit routines before any Skia work or worker
+  // threads. The x86 pipeline keeps the baseline floating-point rounding.
+  SkGraphics::Init();
+
   // ICU first: WTF's string and text code assumes it during static
   // initialisation of blink.
   if (!base::i18n::InitializeICU()) {
@@ -364,6 +363,24 @@ base::expected<std::unique_ptr<ShotRuntime>, std::string> ShotRuntime::Create(
   runtime->shutdown_thread_pool_ = base::ScopedClosureRunner(
       base::BindOnce([] { base::ThreadPoolInstance::Get()->Shutdown(); }));
   stages.Mark("thread_pool");
+
+#if BUILDFLAG(IS_WIN)
+  // Build the Windows font collection while Blink starts. The first font
+  // lookup and the pool task go through the same std::call_once, so even
+  // an early caller sees the isolated manager. A shared DirectWrite factory
+  // consults the OS font cache and can change glyph edges between runs.
+  skia::OverrideDefaultSkFontMgrFactory([] {
+    Microsoft::WRL::ComPtr<IUnknown> unknown;
+    Microsoft::WRL::ComPtr<IDWriteFactory> factory;
+    CHECK(SUCCEEDED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_ISOLATED,
+                                        __uuidof(IDWriteFactory), &unknown)));
+    CHECK(SUCCEEDED(unknown.As(&factory)));
+    return SkFontMgr_New_DirectWrite(factory.Get());
+  });
+  base::ThreadPool::PostTask(
+      FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_BLOCKING},
+      base::BindOnce([] { std::ignore = skia::DefaultFontMgr(); }));
+#endif
 
   // CPU image-filter passes are independent by scanline, but Skia's default
   // executor deliberately runs every task inline.
@@ -492,91 +509,10 @@ base::expected<std::unique_ptr<ShotRuntime>, std::string> ShotRuntime::Create(
   blink::WebFontRendering::SetAntialiasedTextEnabled(true);
   blink::WebFontRendering::SetLCDTextEnabled(false);
 
-  // Grayscale alone shrank the differences but did not close them, and the
-  // remaining state turned out to live outside the process entirely. Measured
-  // on one machine: the first process ever to rasterise a given (font, size,
-  // rendering mode) tuple produces slightly different glyph edges than every
-  // process after it; the warm state survives across processes and batches,
-  // and a byte-identical copy of the executable stays warm, so it is keyed by
-  // what was drawn, not by who drew it. That is the Windows font cache
-  // service: a shared DirectWrite factory consults it, and a render that runs
-  // while an entry is still being built takes the in-process path, whose
-  // rasterisation differs by a hair. CI runners are always that first
-  // machine.
-  //
-  // An ISOLATED factory never talks to the service, so every process --
-  // including the first on a freshly booted machine -- rasterises the same
-  // way. The cost is losing the cross-process font list cache, paid once per
-  // process start, and shot's serve mode starts one process.
-  {
-    Microsoft::WRL::ComPtr<IUnknown> dwrite_unknown;
-    Microsoft::WRL::ComPtr<IDWriteFactory> dwrite_factory;
-    CHECK(SUCCEEDED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_ISOLATED,
-                                        __uuidof(IDWriteFactory),
-                                        &dwrite_unknown)));
-    CHECK(SUCCEEDED(dwrite_unknown.As(&dwrite_factory)));
-    skia::OverrideDefaultSkFontMgr(
-        SkFontMgr_New_DirectWrite(dwrite_factory.Get()));
-  }
-  stages.Mark("dwrite");
-
-  // The Windows shell fonts, which blink cannot ask for itself.
-  //
-  // FontCache::SystemFontFamily() -- what `font-family: system-ui` resolves to,
-  // and what the -webkit-control/-webkit-menu keywords use -- returns
-  // MenuFontFamily(), and MenuFontFamily() dereferences a static pointer that
-  // is null until SetMenuFontMetrics has been called. In Chrome the browser
-  // process reads NONCLIENTMETRICS, puts it in RendererPreferences and the
-  // renderer calls these three from
-  // WebViewImpl::UpdateFontRenderingFromRendererPrefs. shot has no browser
-  // process and no WebView, so it reads the same NONCLIENTMETRICS and tells
-  // blink directly.
-  //
-  // Read here rather than through gfx::win::GetSystemFont, which answers the
-  // same question -- a face name and a height -- by way of a GDI font mapping
-  // and a skia typeface for each of the five shell fonts, none of which
-  // anything here goes on to use: 1.7 ms of every process start, against
-  // 0.7 for the two calls below, most of that the first user32 call's own
-  // connection to the window manager. What gfx does with the numbers is kept:
-  // Windows reports the heights at the system DPI, and blink wants CSS pixels,
-  // so the height is divided back down by that scale. A DPI-unaware process
-  // sees both at 96, and the ratio still holds.
-  //
-  // Before this, every document using `font-family: system-ui` crashed in
-  // FontCache::GetFontPlatformData on the null AtomicString. Nothing in the
-  // corpus used it, so nothing had ever asked; it is one of the commonest
-  // families on the real web, which is how bringing up HTTP found it.
-  {
-    NONCLIENTMETRICSW metrics = {};
-    metrics.cbSize = sizeof(metrics);
-    CHECK(::SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, metrics.cbSize,
-                                  &metrics, 0));
-    const double system_scale = [] {
-      base::win::ScopedGetDC screen_dc(nullptr);
-      return ::GetDeviceCaps(screen_dc, LOGPIXELSY) / 96.0;
-    }();
-    const auto set_system_font = [system_scale](
-                                     const LOGFONTW& logfont,
-                                     void (*setter)(const blink::WebString&,
-                                                    int32_t)) {
-      // Negative is a character height, positive a cell height; the shell
-      // reports character heights, and either way the magnitude is what
-      // GDI's mapping would have handed back as the em size.
-      const int32_t height = std::max(
-          1, base::ClampRound<int32_t>(std::abs(logfont.lfHeight) /
-                                       system_scale));
-      setter(blink::WebString(std::u16string_view(
-                 base::as_u16cstr(logfont.lfFaceName))),
-             height);
-    };
-    set_system_font(metrics.lfMenuFont,
-                    &blink::WebFontRendering::SetMenuFontMetrics);
-    set_system_font(metrics.lfSmCaptionFont,
-                    &blink::WebFontRendering::SetSmallCaptionFontMetrics);
-    set_system_font(metrics.lfStatusFont,
-                    &blink::WebFontRendering::SetStatusFontMetrics);
-  }
-  stages.Mark("system_fonts");
+  // DirectWrite keeps small strikes without using a GDI handle per font.
+  // Keep the byte limit for the extra web font subsets.
+  SkGraphics::SetFontCacheCountLimit(1024);
+  // The system-ui and CSS system font metrics are read on demand by FontCache.
 #endif
 
   // With RasterInducingScroll on, blink's paint conversion wraps each
@@ -592,6 +528,10 @@ base::expected<std::unique_ptr<ShotRuntime>, std::string> ShotRuntime::Create(
   blink::Initialize(runtime->platform_.get(), &binders,
                     runtime->main_thread_scheduler_.get());
   stages.Mark("blink");
+#if BUILDFLAG(IS_WIN)
+  CHECK(skia::DefaultFontMgr());
+  stages.Mark("dwrite");
+#endif
 
   // Last, because it is the only step that needs the thread to be finished:
   // URLRequestContextBuilder reads base::CurrentIOThread and posts to the
@@ -626,7 +566,7 @@ void ShotRuntime::PurgeMemory(PurgeScope scope) {
   // The page a small capture left for the idle turn, and the bitmap kept for
   // the next one: an explicit release is the one time neither should be kept.
   // The page has to go before the collection below, or it is not garbage yet.
-  renderer_->ReleaseRetained();
+  renderer_->ReleaseRetained(scope == PurgeScope::kIdle);
   stage_done(0);
   // Blink's heap first, and everything else after, because the collection is
   // what makes the rest of it worth doing: the Page, the Document, every
@@ -690,6 +630,10 @@ void ShotRuntime::PurgeMemory(PurgeScope scope) {
 }
 
 void ShotRuntime::ReleaseWorkingSet() {
+  // This follows a purge with no intervening capture. An explicit purge
+  // has already dropped the thumbnails, while the idle timer may have kept
+  // some through the shorter pause.
+  renderer_->ReleaseIdleBuffers();
 #if BUILDFLAG(IS_WIN)
   // Both sizes (SIZE_T)-1 is the documented way to say "trim the working set
   // now": the pages go to the standby list, where they cost this process

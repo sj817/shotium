@@ -37,6 +37,7 @@
 #include "third_party/blink/renderer/core/html_tokenizer_names.h"
 #include "third_party/blink/renderer/platform/runtime_enabled_features.h"
 #include "third_party/blink/renderer/platform/wtf/text/ascii_ctype.h"
+#include "third_party/blink/renderer/platform/wtf/text/character_visitor.h"
 #include "third_party/blink/renderer/platform/wtf/text/unicode.h"
 
 namespace blink {
@@ -235,6 +236,79 @@ bool HTMLTokenizer::FlushBufferedEndTag(SegmentedString& source,
     }                                                                   \
   }
 
+namespace {
+
+// Scan one substring. Stop before any control character, entity or delimiter.
+// Testing blocks as reductions lets the compiler vectorize both string widths.
+template <typename Char>
+wtf_size_t LiteralRunLength(base::span<const Char> chars, UChar delimiter) {
+  constexpr size_t kBatch = 32;
+  size_t length = 0;
+  while (chars.size() >= kBatch) {
+    unsigned special = 0;
+    for (Char c : chars.template first<kBatch>()) {
+      special |= c <= '\r' || c == '&' || c == delimiter;
+    }
+    if (special) {
+      break;
+    }
+    chars = chars.template subspan<kBatch>();
+    length += kBatch;
+  }
+  for (Char c : chars) {
+    if (c <= '\r' || c == '&' || c == delimiter) {
+      break;
+    }
+    ++length;
+  }
+  return base::checked_cast<wtf_size_t>(length);
+}
+
+// Only a complete quoted value can skip the incremental UChar buffer. A
+// data URL can otherwise grow it to several times the size of the document.
+bool ReadLiteralAttribute(SegmentedString& source,
+                          HTMLToken& token,
+                          UChar quote) {
+  const StringView text = source.CurrentSegment().substr(1);
+  if (text.length() <= 64 || text.substr(0, 64).contains(quote)) {
+    return false;
+  }
+  const auto n = VisitCharacters(text, [quote](auto chars) {
+    const auto length = LiteralRunLength(chars, quote);
+    return length < chars.size() && chars[length] == quote ? length : 0u;
+  });
+  if (n < 64) {
+    return false;
+  }
+  token.SetLiteralAttributeValue(text.substr(0, n));
+  // Leave the closing quote to the tokenizer's normal transition.
+  source.Advance(n + 1, 0, source.CurrentColumn().ZeroBasedInt() + n + 1);
+  return true;
+}
+
+// The caller has already appended the current character and will consume
+// the last one via the normal preprocessor, including at segment boundaries.
+void AppendFollowingLiteral(SegmentedString& source,
+                            HTMLToken& token,
+                            UChar delimiter) {
+  if (source.CurrentChar() <= '\r') {
+    return;
+  }
+  const StringView text = source.CurrentSegment().substr(1);
+  if (text.length() < 32) {
+    return;
+  }
+  VisitCharacters(text, [&](auto chars) {
+    const auto n = LiteralRunLength(chars, delimiter);
+    if (n) {
+      token.AppendLiteralRun(chars.first(n));
+      source.Advance(n, 0, source.CurrentColumn().ZeroBasedInt() + n);
+    }
+  });
+}
+
+}  // namespace
+
 bool HTMLTokenizer::FlushEmitAndResumeInDataState(SegmentedString& source) {
   state_ = HTMLTokenizer::kDataState;
   FlushBufferedEndTag(source, /* current_char_may_be_newline */ false);
@@ -334,6 +408,9 @@ bool HTMLTokenizer::NextTokenImpl(SegmentedString& source) {
         return EmitEndOfFile(source);
       else {
         BufferCharacter(cc);
+        if ((token_.Data().size() & 63) == 0) {
+          AppendFollowingLiteral(source, token_, '<');
+        }
         HTML_CONSUME(kRAWTEXTState);
       }
     }
@@ -346,6 +423,9 @@ bool HTMLTokenizer::NextTokenImpl(SegmentedString& source) {
         return EmitEndOfFile(source);
       else {
         BufferCharacter(cc);
+        if ((token_.Data().size() & 63) == 0) {
+          AppendFollowingLiteral(source, token_, '<');
+        }
         HTML_CONSUME(kScriptDataState);
       }
     }
@@ -930,6 +1010,9 @@ bool HTMLTokenizer::NextTokenImpl(SegmentedString& source) {
           attributes_ranges_.BeginAttributeValue(
               source.NumberOfCharactersConsumed() + 1);
         }
+        if (ReadLiteralAttribute(source, token_, cc)) {
+          HTML_RECONSUME_IN(kAttributeValueDoubleQuotedState);
+        }
         HTML_ADVANCE_PAST_NON_NEWLINE_TO(kAttributeValueDoubleQuotedState);
       } else if (cc == '&') {
         if (options_.track_attributes_ranges) {
@@ -941,6 +1024,9 @@ bool HTMLTokenizer::NextTokenImpl(SegmentedString& source) {
         if (options_.track_attributes_ranges) {
           attributes_ranges_.BeginAttributeValue(
               source.NumberOfCharactersConsumed() + 1);
+        }
+        if (ReadLiteralAttribute(source, token_, cc)) {
+          HTML_RECONSUME_IN(kAttributeValueSingleQuotedState);
         }
         HTML_ADVANCE_PAST_NON_NEWLINE_TO(kAttributeValueSingleQuotedState);
       } else if (cc == '>') {
@@ -1309,6 +1395,9 @@ bool HTMLTokenizer::NextTokenImpl(SegmentedString& source) {
         return EmitAndReconsumeInDataState();
       } else {
         token_.AppendToComment(cc);
+        if ((token_.Data().size() & 63) == 0) {
+          AppendFollowingLiteral(source, token_, '-');
+        }
         HTML_CONSUME(kCommentState);
       }
     }
@@ -1804,6 +1893,9 @@ bool HTMLTokenizer::EmitData(SegmentedString& source, UChar cc) {
   while (true) {
     while (!CheckScanFlag(cc, ScanFlags::kCharacterTokenSpecial)) {
       token_.AppendToCharacter(cc);
+      if ((token_.Data().size() & 63) == 0) {
+        AppendFollowingLiteral(source, token_, '<');
+      }
       cc = source.AdvancePastNonNewline();
     }
     switch (cc) {

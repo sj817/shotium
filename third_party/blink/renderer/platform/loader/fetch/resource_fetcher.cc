@@ -1106,7 +1106,7 @@ Resource* ResourceFetcher::CreateResourceForStaticData(
       resource->ResponseReceived(response);
       resource->SetDataBufferingPolicy(kBufferData);
       if (data->size()) {
-        resource->SetResourceBuffer(data);
+        resource->SetResourceBuffer(std::move(data));
       }
       resource->SetCacheIdentifier(cache_identifier);
       resource->Finish(base::TimeTicks(), freezable_task_runner_.get());

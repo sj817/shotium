@@ -123,6 +123,7 @@
 #include "third_party/blink/renderer/core/loader/old_document_info_for_commit.h"
 #include "third_party/blink/renderer/core/loader/preload_helper.h"
 #include "third_party/blink/renderer/core/loader/progress_tracker.h"
+#include "third_party/blink/renderer/core/page/chrome_client.h"
 #include "third_party/blink/renderer/core/page/focus_controller.h"
 #include "third_party/blink/renderer/core/page/frame_tree.h"
 #include "third_party/blink/renderer/core/page/page.h"
@@ -1912,6 +1913,13 @@ void DocumentLoader::StartLoadingResponse() {
   if (base::FeatureList::IsEnabled(features::kStreamlineRendererInit) &&
       frame_->IsMainFrame() && loading_url_as_empty_document_ &&
       commit_reason_ == CommitReason::kInitialization) {
+    // The synchronous install supplies the entire tree after Init().
+    // Keep the new document childless until the parser gets its bytes.
+    if (frame_->Client()->InitialSynchronousHTMLURL() ||
+        frame_->GetDocument()->IsSVGDocument()) {
+      FinishedLoading(base::TimeTicks::Now());
+      return;
+    }
     // We know this is an empty document, so explicitly set empty content
     // without going through the parser, which has a lot of overhead.
     Document* document = frame_->GetDocument();
@@ -2845,14 +2853,26 @@ void DocumentLoader::CommitNavigation() {
 
   WillCommitNavigation();
 
+  // The synthetic navigation and the window's origin are unchanged. Only
+  // the document being prepared for synchronous parsing needs the real URL.
+  const bool initial_main =
+      commit_reason_ == CommitReason::kInitialization && frame_->IsMainFrame();
+  const KURL* initial_html_url =
+      initial_main ? frame_->Client()->InitialSynchronousHTMLURL() : nullptr;
+  // IsolatedSVGDocumentHost always installs image/svg+xml synchronously.
+  // Avoid creating, styling and shutting down an empty HTML document for
+  // every individual SVG. A nonmatching base URL still triggers replacement.
+  const bool initial_svg =
+      initial_main && frame_->GetChromeClient().IsIsolatedSVGChromeClient() &&
+      base::FeatureList::IsEnabled(features::kStreamlineRendererInit);
   Document* document = frame_->DomWindow()->InstallNewDocument(
       DocumentInit::Create()
           .WithWindow(frame_->DomWindow(), owner_document)
           .WithToken(token_)
           .ForInitialEmptyDocument(commit_reason_ ==
                                    CommitReason::kInitialization)
-          .WithURL(Url())
-          .WithTypeFrom(MimeType())
+          .WithURL(initial_html_url ? *initial_html_url : Url())
+          .WithTypeFrom(initial_svg ? AtomicString("image/svg+xml") : MimeType())
           .WithSrcdocDocument(loading_srcdoc_)
           .WithJavascriptURL(commit_reason_ == CommitReason::kJavascriptUrl)
           .ForDiscard(commit_reason_ == CommitReason::kDiscard)

@@ -20,6 +20,7 @@ extern "C" {
 
 #include <stddef.h>
 
+#include "src/dec/output_rows.h"
 #include "src/dec/vp8_dec.h"
 #include "src/utils/rescaler_utils.h"
 #include "src/webp/decode.h"
@@ -37,6 +38,8 @@ typedef int (*OutputAlphaFunc)(const VP8Io* const io, WebPDecParams* const p,
 typedef int (*OutputRowFunc)(WebPDecParams* const p, int y_pos,
                              int max_out_lines);
 
+#define WEBP_OUTPUT_BATCH_ROWS 32
+
 struct WebPDecParams {
   WebPDecBuffer* output;           // output buffer.
   uint8_t *tmp_y, *tmp_u, *tmp_v;  // cache for the fancy upsampler
@@ -51,7 +54,18 @@ struct WebPDecParams {
   OutputFunc emit;               // output RGB or YUV samples
   OutputAlphaFunc emit_alpha;    // output alpha channel
   OutputRowFunc emit_alpha_row;  // output one line of rescaled alpha values
+  const WebPRowOutput* rows;  // optional unscaled, packed RGB(A) output
 };
+
+// The lossless transform cache is native ARGB. On little-endian targets
+// the row callback can borrow it directly for either BGRA mode.
+static WEBP_INLINE int WebPUseNativeLosslessRows(const WebPDecParams* params) {
+  const uint16_t one = 1;
+  return params->rows != NULL && params->options == NULL &&
+         *(const uint8_t*)&one == 1 &&
+         (params->output->colorspace == MODE_BGRA ||
+          params->output->colorspace == MODE_bgrA);
+}
 
 // Should be called first, before any use of the WebPDecParams object.
 void WebPResetDecParams(WebPDecParams* const params);

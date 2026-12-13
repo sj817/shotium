@@ -179,30 +179,47 @@ SI uint32_t rgbA_to_CCCA(float c00, float c08, float c16, float a) {
     }
 }
 
-static void rgbA_to_RGBA_portable(uint32_t* dst, const uint32_t* src, int count) {
-    for (int i = 0; i < count; i++) {
+template <bool SwapRB>
+static void unpremul_8888(uint32_t* dst, const uint32_t* src, int count) {
+#if SK_CPU_X64_LEVEL >= SK_CPU_X64_LEVEL_SSE2 && (defined(__clang__) || !defined(_MSC_VER))
+    // Match unpremul_simulating_RP, including normalization and round-to-even.
+    // Zero alpha always maps to zero. Avoid branching on the input colors.
+    if constexpr (!kFastUnpremul) {
+        constexpr int N = SK_CPU_X64_LEVEL >= SK_CPU_X64_LEVEL_AVX2 ? 8 : 4;
+        using Pixels = skvx::Vec<N, uint32_t>;
+        using Floats = skvx::Vec<N, float>;
+        constexpr float unit = 1.0f / 255.0f;
+        while (count >= N) {
+            Pixels pixels = Pixels::Load(src);
+            Pixels a = pixels >> 24;
+            Floats alpha = skvx::cast<float>(a) * unit;
+            Floats inv = skvx::if_then_else(
+                    alpha > 0.0f, 1.0f / skvx::max(alpha, unit), Floats(0.0f));
+            auto channel = [&](Pixels c) {
+                Floats n = skvx::cast<float>(c & 255u) * unit;
+                return skvx::cast<uint32_t>(skvx::lrint(skvx::min(n * inv * 255.0f, 255.0f)));
+            };
+            Pixels lo = channel(pixels), mid = channel(pixels >> 8), hi = channel(pixels >> 16);
+            ((a << 24) | ((SwapRB ? lo : hi) << 16) | (mid << 8) | (SwapRB ? hi : lo)).store(dst);
+            src += N;
+            dst += N;
+            count -= N;
+        }
+    }
+#endif
+    for (int i = 0; i < count; ++i) {
         const uint32_t p = src[i];
-
-        const float a = (p >> 24) & 0xFF,
-                    b = (p >> 16) & 0xFF,
-                    g = (p >>  8) & 0xFF,
-                    r = (p >>  0) & 0xFF;
-
-        dst[i] = rgbA_to_CCCA(r, g, b, a);
+        const float a = p >> 24, hi = (p >> 16) & 255, mid = (p >> 8) & 255, lo = p & 255;
+        dst[i] = rgbA_to_CCCA(SwapRB ? hi : lo, mid, SwapRB ? lo : hi, a);
     }
 }
 
+static void rgbA_to_RGBA_portable(uint32_t* dst, const uint32_t* src, int count) {
+    unpremul_8888<false>(dst, src, count);
+}
+
 static void rgbA_to_BGRA_portable(uint32_t* dst, const uint32_t* src, int count) {
-    for (int i = 0; i < count; i++) {
-        const uint32_t p = src[i];
-
-        const uint32_t a = (p >> 24) & 0xFF,
-                       b = (p >> 16) & 0xFF,
-                       g = (p >>  8) & 0xFF,
-                       r = (p >>  0) & 0xFF;
-
-        dst[i] = rgbA_to_CCCA(b, g, r, a);
-    }
+    unpremul_8888<true>(dst, src, count);
 }
 
 static void RGBA_to_bgrA_portable(uint32_t* dst, const uint32_t* src, int count) {

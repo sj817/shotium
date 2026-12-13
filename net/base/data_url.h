@@ -87,6 +87,16 @@ class NET_EXPORT DataURL {
       std::string* charset,
       std::string* data,
       scoped_refptr<HttpResponseHeaders>* headers);
+
+  // As above for callers that already have a parsed, valid data: URL.
+  // The canonical content excludes the scheme, colon and fragment.
+  [[nodiscard]] static Error BuildResponseFromContent(
+      std::string_view content,
+      std::string_view method,
+      std::string* mime_type,
+      std::string* charset,
+      std::string* data,
+      scoped_refptr<HttpResponseHeaders>* headers);
 };
 
 }  // namespace net

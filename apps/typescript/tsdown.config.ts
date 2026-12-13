@@ -1,40 +1,75 @@
-import {defineConfig} from 'tsdown';
+import {createHash} from 'node:crypto';
+import {defineConfig, type UserConfig} from 'tsdown';
 
-// Three entry points, one bundle each, plus whatever chunks they share.
-//
-// index is what a caller imports; daemon_main is spawned by path, which is the
-// reason it is an entry rather than something the bundler was free to inline
-// or rename; cli is the `bin`, run by path too. Everything lands directly in
-// dist/, one directory below the package root -- lib/binding.ts and
-// lib/daemon.ts compute paths relative to their own module URL and expect
-// exactly that depth.
-//
-// ESM and nothing else. The package is a set of process-wide singletons -- one
-// engine, which blink will not start twice, and one daemon per configuration
-// -- so a dual build would hand a caller who reached it both ways two of each.
-export default defineConfig({
-  entry: ['src/index.ts', 'src/daemon_main.ts', 'src/cli.ts'],
+// Keep every entry directly in dist/. Addon and daemon resolution starts
+// in that directory. Preserve source locations for errors in user reports.
+const shared = {
   outDir: 'dist',
-  format: 'esm',
   platform: 'node',
   target: 'node18',
-  // .js, not the .mjs an esm build defaults to. The package is `"type":
-  // "module"`, so .js already means an ES module here, and the extension is
-  // load-bearing in two places that would otherwise have to spell it twice:
-  // the `exports` map, and the path lib/client.ts spawns daemon_main by.
-  outExtensions: () => ({js: '.js', dts: '.d.ts'}),
-  // The published types, generated from the source rather than kept beside it
-  // -- a hand-written .d.ts is a second description of the same thing, and the
-  // two only agree until someone edits one of them. Declaration maps are off:
-  // they are a jump-to-definition nobody has asked for.
-  dts: {sourcemap: false},
-  // Sourcemaps are on, and src/ is in the published `files`, so a stack trace
-  // out of a failed screenshot names a line of TypeScript rather than a column
-  // of bundle.
   sourcemap: true,
+  // npm includes src/. Point maps there instead of embedding each shared
+  // source again in both the public entry and the daemon.
+  outputOptions: {sourcemapExcludeSources: true},
   clean: true,
-  // Not minified on purpose: a stack trace out of a screenshot that failed is
-  // worth more than the twenty kilobytes.
   minify: false,
   treeshake: true,
-});
+} satisfies UserConfig;
+
+export default defineConfig([
+  {
+    ...shared,
+    entry: ['src/index.ts'],
+    format: 'cjs',
+    shims: true,
+    outExtensions: () => ({js: '.cjs', dts: '.d.cts'}),
+    dts: {sourcemap: true},
+    // Requiring an ES module brings up a second loader on a cold CJS
+    // process. Build the implementation once. A native ES entry shares
+    // the same constructors, default object, runtime and daemon client.
+    plugins: [{
+      name: 'shotium-esm-entry',
+      generateBundle(_options, bundle) {
+        const entry = bundle['index.cjs'];
+        if (entry?.type !== 'chunk') return;
+        const names = entry.exports.filter(name => name !== 'default');
+        // The package evidence fingerprints index.js. Keep the actual
+        // implementation covered even if the export names do not change.
+        const digest = createHash('sha256').update(entry.code).digest('hex');
+        // Share declarations so the private fields of Runtime carry the
+        // same type identity across both module systems.
+        this.emitFile({
+          type: 'asset',
+          fileName: 'index.d.ts',
+          source: [
+            "export * from './index.cjs';",
+            "declare const api: typeof import('./index.cjs').default;",
+            'export default api;',
+            '',
+          ].join('\n'),
+        });
+        this.emitFile({
+          type: 'asset',
+          fileName: 'index.js',
+          source: [
+            `// index.cjs SHA-256 ${digest}`,
+            "import api from './index.cjs';",
+            `export const {${names.join(', ')}} = api;`,
+            'export default api.default;',
+            '',
+          ].join('\n'),
+        });
+      },
+    }],
+  },
+  {
+    ...shared,
+    entry: ['src/daemon_main.ts', 'src/cli.ts'],
+    format: 'esm',
+    // The CLI is a client of the same public entry. It uses top-level
+    // await. The daemon runs in its own process, spawned by filename.
+    deps: {neverBundle: ['./index.js']},
+    outExtensions: () => ({js: '.js'}),
+    dts: false,
+  },
+]);

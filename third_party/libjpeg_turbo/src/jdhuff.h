@@ -37,17 +37,12 @@ typedef struct {
   /* Link to public Huffman table (needed only in jpeg_huff_decode) */
   JHUFF_TBL *pub;
 
-  /* Lookahead table: indexed by the next HUFF_LOOKAHEAD bits of
-   * the input data stream.  If the next Huffman code is no more
-   * than HUFF_LOOKAHEAD bits long, we can obtain its length and
-   * the corresponding symbol directly from this tables.
-   *
-   * The lower 8 bits of each table entry contain the number of
-   * bits in the corresponding Huffman code, or HUFF_LOOKAHEAD + 1
-   * if too long.  The next 8 bits of each entry contain the
-   * symbol.
+  /* The low byte is the symbol; the next byte is the Huffman code length
+   * or HUFF_LOOKAHEAD + 1 for a longer code.  Use the other half of the
+   * old int table for complete, short progressive AC codes (jdphuff.c).
    */
-  int lookup[1 << HUFF_LOOKAHEAD];
+  unsigned short lookup[1 << HUFF_LOOKAHEAD];
+  unsigned short ac[1 << HUFF_LOOKAHEAD];
 } d_derived_tbl;
 
 /* Expand a Huffman table definition into the derived format */

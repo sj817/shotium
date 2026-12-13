@@ -41,6 +41,8 @@ struct ALPHDecoder {
                       // pixel, sometimes VP8LDecoder may need to allocate
                       // 4 bytes per pixel internally during decode.
   uint8_t* output;
+  int output_start;  // First image row held by output.
+  int next_row;      // Next expected row for sequential output.
   const uint8_t* prev_line;  // last output row (or NULL)
 };
 

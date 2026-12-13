@@ -87,7 +87,7 @@ static int EncodeLossless(const uint8_t* const data, int width, int height,
       (use_quality_100 && effort_level == 6) ? 100 : 8.f * effort_level;
   assert(config.quality >= 0 && config.quality <= 100.f);
 
-  ok = VP8LEncodeStream(&config, &picture, bw);
+  ok = VP8LEncodeStream(&config, &picture, bw, /*consume_argb=*/0);
   WebPPictureFree(&picture);
   ok = ok && !bw->error;
   if (!ok) {

@@ -8,6 +8,7 @@
 #include "third_party/blink/renderer/bindings/core/v8/v8_font_face_set_load_status.h"
 #include "third_party/blink/renderer/core/css/font_face_cache.h"
 #include "third_party/blink/renderer/core/css/font_face_set_load_event.h"
+#include "third_party/blink/renderer/platform/bindings/exception_state.h"
 #include "third_party/blink/renderer/platform/font_family_names.h"
 #include "third_party/blink/renderer/platform/fonts/font.h"
 #include "third_party/blink/renderer/platform/heap/garbage_collected.h"
@@ -26,11 +27,14 @@ const AtomicString& FontFaceSet::DefaultFontFamily() {
 void FontFaceSet::HandlePendingEventsAndPromisesSoon() {
   if (!pending_task_queued_) {
     if (auto* context = GetExecutionContext()) {
+      // The live document owns this set as a supplement. A queued ready
+      // notification must not keep a detached document and its resources
+      // alive across the collection between painting and rasterization.
       pending_task_queued_ = true;
       context->GetTaskRunner(TaskType::kFontLoading)
           ->PostTask(FROM_HERE,
                      BindOnce(&FontFaceSet::HandlePendingEventsAndPromises,
-                              WrapPersistent(this)));
+                              WrapWeakPersistent(this)));
     }
   }
 }

@@ -80,6 +80,7 @@
 #include "third_party/blink/renderer/platform/runtime_enabled_features.h"
 #include "third_party/blink/renderer/platform/scheduler/public/agent_group_scheduler.h"
 #include "third_party/blink/renderer/platform/scheduler/public/frame_scheduler.h"
+#include "third_party/blink/renderer/platform/wtf/std_lib_extras.h"
 #include "third_party/skia/include/core/SkColor.h"
 #include "ui/color/color_provider.h"
 #include "ui/color/color_provider_utils.h"
@@ -91,6 +92,36 @@ namespace {
 // recursive frameset pages can quickly bring the program to its knees
 // with exponential growth in the number of frames.
 const int kMaxNumberOfFrames = 1000;
+
+// Shotium captures and their isolated SVG documents all start with the same
+// system colors. ColorProvider caches resolved recipes on first use, so keep
+// these on the Blink thread. A page with an explicit palette owns its providers.
+const ColorProviderColorMaps& DefaultPageColors() {
+  DEFINE_STATIC_LOCAL(ColorProviderColorMaps, colors,
+                      (ColorProviderColorMaps::CreateDefault()));
+  return colors;
+}
+
+const ui::ColorProvider* DefaultPageColorProvider(
+    mojom::blink::ColorScheme scheme,
+    bool forced) {
+  if (forced) {
+    DEFINE_STATIC_LOCAL(std::unique_ptr<ui::ColorProvider>, forced_colors,
+                        (ui::CreateColorProviderFromRendererColorMap(
+                            DefaultPageColors().forced_colors_map)));
+    return forced_colors.get();
+  }
+  if (scheme == mojom::blink::ColorScheme::kDark) {
+    DEFINE_STATIC_LOCAL(std::unique_ptr<ui::ColorProvider>, dark,
+                        (ui::CreateColorProviderFromRendererColorMap(
+                            DefaultPageColors().dark_colors_map)));
+    return dark.get();
+  }
+  DEFINE_STATIC_LOCAL(std::unique_ptr<ui::ColorProvider>, light,
+                      (ui::CreateColorProviderFromRendererColorMap(
+                          DefaultPageColors().light_colors_map)));
+  return light.get();
+}
 
 }  // namespace
 
@@ -193,10 +224,13 @@ Page::Page(base::PassKey<Page>,
             "HistoryNavigation",
             WebScopedVirtualTimePauser::VirtualTaskDuration::kInstant);
   }
-  UpdateColorProviders(color_provider_colors &&
-                               !color_provider_colors->IsEmpty()
-                           ? *color_provider_colors
-                           : ColorProviderColorMaps::CreateDefault());
+  if (color_provider_colors && !color_provider_colors->IsEmpty()) {
+    UpdateColorProviders(*color_provider_colors);
+  } else if (is_ordinary) {
+    UpdateColorProviders(ColorProviderColorMaps::CreateDefault());
+  } else {
+    color_provider_colors_ = DefaultPageColors();
+  }
 }
 
 Page::~Page() {
@@ -376,6 +410,9 @@ bool Page::UpdateColorProviders(
   // providers.
   CHECK(!color_provider_colors.IsEmpty());
 
+  if (!light_color_provider_ && color_provider_colors_ == color_provider_colors) {
+    return false;
+  }
   bool did_color_provider_update = false;
   if (!ui::IsRendererColorMappingEquivalent(
           light_color_provider_.get(),
@@ -412,7 +449,9 @@ const ui::ColorProvider* Page::GetColorProviderForPainting(
     bool in_forced_colors) const {
   // All providers should be initialized and non-null before this function is
   // called.
-  CHECK(light_color_provider_);
+  if (!light_color_provider_) {
+    return DefaultPageColorProvider(color_scheme, in_forced_colors);
+  }
   CHECK(dark_color_provider_);
   CHECK(forced_colors_color_provider_);
   if (in_forced_colors) {

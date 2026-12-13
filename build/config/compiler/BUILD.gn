@@ -2795,6 +2795,31 @@ config("shot_rust_optimize_speed") {
   }
 }
 
+# Apply after the target's optimization config. Keep its linker and MSVC
+# settings while asking Clang to limit inlining and loop expansion.
+config("shot_compact") {
+  if (is_shot_build && is_clang && !is_debug && !optimize_for_fuzzing) {
+    if (is_win) {
+      cflags = [ "/clang:-Oz" ]
+    } else {
+      cflags = [ "-Oz" ]
+    }
+  }
+}
+
+# Preserve vectorization and fast loops while limiting code expansion in
+# general Blink code and the font parser. Keep core_hot on its own flags.
+config("shot_balanced") {
+  if (is_shot_build && is_clang && !is_debug && !optimize_for_fuzzing) {
+    rustflags = [ "-Copt-level=s" ]
+    if (is_win) {
+      cflags = [ "/clang:-Os" ]
+    } else {
+      cflags = [ "-Os" ]
+    }
+  }
+}
+
 config("optimize_fuzzing") {
   cflags = [ "-O1" ] + common_optimize_on_cflags
   rustflags = [ "-Copt-level=1" ]

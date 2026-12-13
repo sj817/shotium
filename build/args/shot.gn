@@ -223,10 +223,8 @@ use_kerberos = false
 # removes it.
 disable_zstd_filter = true
 
-# Prefer -O2 over -Os. Chromium turns size optimization on for several
-# Shot is performance-first. Resident --serve and C ABI workloads spend enough
-# time in Blink, raster, and image encoding for -O2 to outperform -Os. ThinLTO
-# and optional PGO recover part of the resulting code-size increase.
+# Favor speed for layout, raster and encoding. Other targets can opt in to
+# shot_balanced (-Os) or shot_compact (-Oz) after their optimization config.
 optimize_for_size = false
 
 # blink's heap TLS has to be reachable from a shared object.

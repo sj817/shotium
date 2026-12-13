@@ -27,6 +27,28 @@
 
 namespace {
 
+// WebPDemuxPartial borrows its input. For a complete response the reader
+// owns immutable bytes, so pin a single block until the demuxer lets go.
+// A split response still needs one contiguous copy for libwebp.
+sk_sp<const SkData> CompleteWebPData(blink::SegmentReader& reader) {
+  reader.LockData();
+  const auto bytes = reader.GetSomeData(0);
+  if (bytes.size() != reader.size()) {
+    auto data = reader.GetAsSkData();
+    reader.UnlockData();
+    return data;
+  }
+  reader.AddRef();
+  return SkData::MakeWithProc(
+      bytes.data(), bytes.size(),
+      [](const void*, void* context) {
+        auto* source = static_cast<blink::SegmentReader*>(context);
+        source->UnlockData();
+        source->Release();
+      },
+      &reader);
+}
+
 // Returns two point ranges (<left, width> pairs) at row |canvasY| which belong
 // to |src| but not |dst|. A range is empty if its width is 0.
 inline void findBlendRangeAtRow(const gfx::Rect& src,
@@ -294,13 +316,12 @@ bool WEBPImageDecoder::UpdateDemuxer() {
   have_parsed_current_data_ = true;
 
   if (consolidated_data_ && consolidated_data_->size() >= data_->size()) {
-    // Less data provided than last time. |consolidated_data_| is guaranteed
-    // to be its own copy of the data, so it is safe to keep it.
+    // The existing bytes are still pinned or owned by this decoder.
     return true;
   }
 
   if (IsAllDataReceived() && !consolidated_data_) {
-    consolidated_data_ = data_->GetAsSkData();
+    consolidated_data_ = CompleteWebPData(*data_);
   } else {
     buffer_.reserve(base::checked_cast<wtf_size_t>(data_->size()));
     while (buffer_.size() < data_->size()) {

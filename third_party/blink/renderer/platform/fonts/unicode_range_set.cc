@@ -36,6 +36,14 @@ UnicodeRangeSet::UnicodeRangeSet(HeapVector<UnicodeRange>&& ranges)
   if (ranges_.empty())
     return;
 
+  // A subsetted web font commonly lists hundreds of disjoint ranges in
+  // ascending order. They already have the representation Contains needs.
+  if (std::adjacent_find(ranges_.begin(), ranges_.end(),
+                         [](const UnicodeRange& a, const UnicodeRange& b) {
+                           return a.To() + 1 >= b.From();
+                         }) == ranges_.end()) {
+    return;
+  }
   std::sort(ranges_.begin(), ranges_.end());
 
   // Unify overlapping ranges.
@@ -58,6 +66,12 @@ UnicodeRangeSet::UnicodeRangeSet(HeapVector<UnicodeRange>&& ranges)
 bool UnicodeRangeSet::Contains(UChar32 c) const {
   if (IsEntireRange())
     return true;
+  if (c < ranges_.front().From() || c > ranges_.back().To()) {
+    return false;
+  }
+  if (ranges_.size() == 1) {
+    return true;
+  }
   HeapVector<UnicodeRange>::const_iterator it =
       std::lower_bound(ranges_.begin(), ranges_.end(), c);
   return it != ranges_.end() && it->Contains(c);
