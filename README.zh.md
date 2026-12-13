@@ -25,8 +25,8 @@ CPU 绘制支持空透明元素的 `backdrop-filter`、包含相交平面的 CSS
 
 ### 核心特性
 
-- **低延迟**　[Linux x64 实测](#基准测试)冷启动中位数为 70 ms，预热后单张为 8.24 ms。
-- **低内存占用**　并发 4 连续截图 1,000 张，峰值 RSS 为 273 MB，Puppeteer 搭配 Chrome 为 3.1 GB。
+- **低延迟**　[Linux x64 实测](#基准测试)冷启动中位数为 55 ms，预热后单张为 5.93 ms。
+- **低内存占用**　并发 4 连续截图 1,000 张，峰值 RSS 为 259 MB，Puppeteer 搭配 Chrome 为 3.4 GB。
 - **零 CDP 协议开销**：剥离 V8 与外部 IPC，直接通过 Node-API / C ABI 嵌入宿主进程调用 Blink 核心渲染流水线
 - **按需分发**：CLI、C ABI 与语言示例分别打包，只下载需要的用途和平台；新包体积以实际发布附件为准
 - **高弹性与生产就绪**：内置流式长图分片（`screenshotTiles`）、短生命周期常驻守护进程（`daemon`）及显式 GC 内存控制
@@ -345,15 +345,15 @@ flowchart TB
 
 ## 基准测试
 
-顶部卡片和下表均采用最近一次成功归档的 [v0.12.4 Linux x64 实测数据](apps/docs/benchmarks/v0.12.4/20261015T175705Z-gh38774644802-a1/report.zh-CN.md)，新版本的性能可能不同。表中各项均通过单项质量检查。冷启动和预热截图取 P50，吞吐量取单并发结果，峰值内存取并发 4 连续截图 1,000 张时的最大 RSS。
+顶部卡片和下表使用 [v0.15.0 的 Linux x64 实测数据](apps/docs/benchmarks/v0.15.0/20261213T141241Z-gh49114644047-a1/report.zh-CN.md)。完整报告中部分场景存在噪声，表中 20 个数值均通过单项质量检查。冷启动和预热截图取 P50，吞吐量取单并发结果，峰值内存取并发 4 连续截图 1,000 张时的最大 RSS。
 
 | 引擎 | 冷启动 P50 | 预热截图 P50 | 吞吐量（张/秒） | 峰值内存 |
 |:---|---:|---:|---:|---:|
-| **Shotium** | **70 ms** | **8.24 ms** | **34.02** | **273 MB** |
-| Puppeteer (headless-shell) | 648 ms | 133.11 ms | 6.67 | 1.1 GB |
-| Playwright (headless-shell) | 791 ms | 148.74 ms | 6.65 | 1.3 GB |
-| Puppeteer (Chrome) | 899 ms | 197.61 ms | 5.14 | 3.1 GB |
-| Playwright (Chrome) | 984 ms | 179.86 ms | 5.74 | 1.8 GB |
+| **Shotium** | **55 ms** | **5.93 ms** | **35.63** | **259 MB** |
+| Puppeteer (headless-shell) | 531 ms | 133.91 ms | 6.13 | 1.2 GB |
+| Playwright (headless-shell) | 668 ms | 140.20 ms | 6.21 | 1.4 GB |
+| Puppeteer (Chrome) | 744 ms | 203.29 ms | 4.72 | 3.4 GB |
+| Playwright (Chrome) | 852 ms | 191.61 ms | 5.33 | 1.9 GB |
 
 下载体积因平台和包类型而异，详见 [GitHub Releases](https://github.com/sj817/shotium/releases)。
 

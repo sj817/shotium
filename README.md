@@ -25,8 +25,8 @@ The engine runs directly within the host process, rendering documents on a dedic
 
 ### Key Highlights
 
-- **Low latency** — The [Linux x64 benchmark](#benchmarks) measured a median cold start of 70 ms and a warm capture of 8.24 ms.
-- **Low memory use** — Across 1,000 shots at concurrency 4, peak RSS was 273 MB for Shotium and 3.1 GB for Puppeteer with Chrome.
+- **Low latency** — The [Linux x64 benchmark](#benchmarks) measured a median cold start of 55 ms and a warm capture of 5.93 ms.
+- **Low memory use** — Across 1,000 shots at concurrency 4, peak RSS was 259 MB for Shotium and 3.4 GB for Puppeteer with Chrome.
 - **Zero CDP Overhead**: Operates without V8, multi-process IPC, or JSON-RPC serialization, directly driving Blink via in-process Node-API and C ABI bindings
 - **Focused Downloads**: CLI, C ABI and language examples ship separately; download only the delivery and platform you need. New archive sizes come from the actual Release assets
 - **Production-Ready Resilience**: Built-in streaming tile rasterisation (`screenshotTiles`), daemon process pool for short-lived workflows (`daemon`), and explicit GC memory reclaim
@@ -345,15 +345,15 @@ flowchart TB
 
 ## Benchmarks
 
-The cards and table use the most recent successful [Linux x64 benchmark archive for v0.12.4](apps/docs/benchmarks/v0.12.4/20261015T175705Z-gh38774644802-a1/report.md). Newer releases may perform differently. Each metric shown passed its individual quality check. Timings are medians, throughput is measured at concurrency 1, and peak RSS covers 1,000 shots at concurrency 4.
+The cards and table use [Linux x64 measurements for v0.15.0](apps/docs/benchmarks/v0.15.0/20261213T141241Z-gh49114644047-a1/report.md). The full report flags noise in other scenarios. All 20 values below passed their individual quality checks. Timings are medians, throughput is measured at concurrency 1, and peak RSS covers 1,000 shots at concurrency 4.
 
 | Engine | Cold start P50 | Warm capture P50 | Shots/s | Peak RSS |
 |:---|---:|---:|---:|---:|
-| **Shotium** | **70 ms** | **8.24 ms** | **34.02** | **273 MB** |
-| Puppeteer (headless-shell) | 648 ms | 133.11 ms | 6.67 | 1.1 GB |
-| Playwright (headless-shell) | 791 ms | 148.74 ms | 6.65 | 1.3 GB |
-| Puppeteer (Chrome) | 899 ms | 197.61 ms | 5.14 | 3.1 GB |
-| Playwright (Chrome) | 984 ms | 179.86 ms | 5.74 | 1.8 GB |
+| **Shotium** | **55 ms** | **5.93 ms** | **35.63** | **259 MB** |
+| Puppeteer (headless-shell) | 531 ms | 133.91 ms | 6.13 | 1.2 GB |
+| Playwright (headless-shell) | 668 ms | 140.20 ms | 6.21 | 1.4 GB |
+| Puppeteer (Chrome) | 744 ms | 203.29 ms | 4.72 | 3.4 GB |
+| Playwright (Chrome) | 852 ms | 191.61 ms | 5.33 | 1.9 GB |
 
 Download sizes vary by platform and package. See the assets on [GitHub Releases](https://github.com/sj817/shotium/releases).
 
