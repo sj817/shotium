@@ -184,7 +184,11 @@ class RasterBackend : public Backend {
 public:
 
     RasterBackend(const SkSurfaceProps& surfaceProps, SkColorType colorType)
-            : Backend(SkImageFilterCache::Get(), surfaceProps, colorType) {}
+            // One capture can run many filters on many independent strips.
+            // Share intermediate images within each filter graph, but release
+            // them with its backend instead of pinning earlier strip surfaces.
+            : Backend(SkImageFilterCache::Create(SkImageFilterCache::kDefaultTransientSize),
+                      surfaceProps, colorType) {}
 
     sk_sp<SkDevice> makeDevice(SkISize size,
                                sk_sp<SkColorSpace> colorSpace,
@@ -195,6 +199,10 @@ public:
                                                   std::move(colorSpace));
         return SkBitmapDevice::Create(imageInfo, props ? *props : this->surfaceProps());
     }
+
+    // Without an external allocator SkBitmapDevice::Create already requests
+    // zeroed storage for every non-opaque bitmap, including its padding.
+    bool initializesTransparentPixels() const override { return true; }
 
     sk_sp<SkSpecialImage> makeImage(const SkIRect& subset, sk_sp<SkImage> image) const override {
         return SkSpecialImages::MakeFromRaster(subset, image, this->surfaceProps());
@@ -568,9 +576,13 @@ public:
         // the device and the canvas are in sync regardless of how the AutoSurface user intends
         // to render.
         ctx.markNewSurface();
+        bool needsClear = device->imageInfo().isOpaque() ||
+                          !ctx.backend()->initializesTransparentPixels();
         fCanvas.emplace(std::move(device));
         fCanvas->translate(-fDstBounds.left(), -fDstBounds.top());
-        fCanvas->clear(SkColors::kTransparent);
+        if (needsClear) {
+            fCanvas->clear(SkColors::kTransparent);
+        }
         if (fBoundary == PixelBoundary::kTransparent) {
             // Clip to the original un-padded dst bounds, ensuring that the border pixels remain
             // fully transparent.

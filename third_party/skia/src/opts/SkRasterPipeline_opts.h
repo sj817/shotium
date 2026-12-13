@@ -695,8 +695,15 @@ namespace SK_OPTS_NS {
     using U16 = V<uint16_t>;
     using U8  = V<uint8_t >;
 
+#if defined(SK_RASTER_PIPELINE_MATCH_SSE2)
+    // Match the two roundings of the baseline SSE pipeline. Fused multiply-add
+    // shifts antialiased edges and gradients across 8-bit quantization steps.
+    SI F   mad(F f, F m, F a) { return a + f*m; }
+    SI F  nmad(F f, F m, F a) { return a - f*m; }
+#else
     SI F   mad(F f, F m, F a) { return _mm256_fmadd_ps(f, m, a); }
     SI F  nmad(F f, F m, F a) { return _mm256_fnmadd_ps(f, m, a); }
+#endif
 
     SI F   min(F a, F b)     { return _mm256_min_ps(a,b);    }
     SI I32 min(I32 a, I32 b) { return (I32)_mm256_min_epi32((__m256i)a,(__m256i)b); }
@@ -714,7 +721,11 @@ namespace SK_OPTS_NS {
     SI F   sqrt_ (F v)       { return _mm256_sqrt_ps (v);    }
     SI F   rcp_precise (F v) {
         F e = rcp_approx(v);
+#if defined(SK_RASTER_PIPELINE_MATCH_SSE2)
+        return e * (2.0f - v * e);
+#else
         return _mm256_fnmadd_ps(v, e, _mm256_set1_ps(2.0f)) * e;
+#endif
     }
 
     SI I32 iround(F v)         { return (I32)_mm256_cvtps_epi32(v); }
@@ -1734,8 +1745,9 @@ static void restore_memory_contexts(
     }
 }
 
-#if defined(SKRP_CPU_SCALAR) || defined(SKRP_CPU_SSE2)
-    // In scalar and SSE2 mode, we always use precise math so we can have more predictable results.
+#if defined(SKRP_CPU_SCALAR) || defined(SKRP_CPU_SSE2) || defined(SK_RASTER_PIPELINE_MATCH_SSE2)
+    // Use the same refined reciprocal in the SSE2 and AVX2 pipelines, including
+    // color dodge, color burn, hue and saturation.
     // Chrome will use the SSE2 implementation when --disable-skia-runtime-opts is set. (b/40042946)
     SI F rcp_fast(F v) { return rcp_precise(v); }
     SI F rsqrt(F v)    { return rcp_precise(sqrt_(v)); }

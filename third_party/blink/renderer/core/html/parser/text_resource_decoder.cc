@@ -303,6 +303,15 @@ void TextResourceDecoder::CheckForMetaCharset(base::span<const char> data) {
   if (!charset_parser_)
     charset_parser_ = std::make_unique<HTMLMetaCharsetParser>();
 
+  // The sniffer decodes its input as Latin-1. Most large inline documents
+  // declare a charset in the first kilobyte. Don't copy the rest just to
+  // discard it. If still undecided, continue with the same tokenizer so a
+  // declaration crossing the boundary or later in <head> still works.
+  if (data.size() > 4096 &&
+      charset_parser_->CheckForMetaCharset(data.take_first(1024u))) {
+    FinalizeMetaCharsetCheck();
+    return;
+  }
   if (!charset_parser_->CheckForMetaCharset(data)) {
     return;
   }

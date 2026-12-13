@@ -227,6 +227,13 @@ class PLATFORM_EXPORT SegmentedString {
   bool IsEmpty() const { return empty_; }
   unsigned length() const;
 
+  // Borrows the unconsumed part of the current substring, not the whole
+  // stream. The view is only valid until the next mutation of this stream.
+  StringView CurrentSegment() const {
+    DCHECK(!IsEmpty());
+    return current_string_.CurrentSubString(current_string_.length());
+  }
+
   bool IsClosed() const { return closed_; }
 
   enum LookAheadResult {

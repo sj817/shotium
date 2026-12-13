@@ -42,6 +42,10 @@ might have to #include some other header
 #include "umapfile.h"
 #include "umutex.h"
 
+#if defined(SHOTIUM_PACKED_ICU)
+#include "brotli/decode.h"
+#endif
+
 /***********************************************************************
 *
 *   Notes on the organization of the ICU data implementation
@@ -111,6 +115,53 @@ static u_atomic_int32_t gHaveTriedToLoadCommonData {0};  //  See extendICUData()
 static UHashtable  *gCommonDataCache = nullptr;  /* Global hash table of opened ICU data files.  */
 static icu::UInitOnce gCommonDataCacheInitOnce {};
 
+#if defined(SHOTIUM_PACKED_ICU)
+// The static package has process lifetime. Independent tables inflate once
+// on demand, so e.g. a Latin page never allocates all the legacy converters.
+// A slot is one byte in make_data_assembly.py's private SB1 header.
+static std::atomic<DataHeader*> gShotTables[256]{};
+
+static const DataHeader* openShotTable(const DataHeader* entry, int32_t& length,
+                                       UErrorCode* error) {
+    const auto* bytes = reinterpret_cast<const uint8_t*>(entry);
+    if (length < 12 || uprv_memcmp(bytes, "SB1", 3) != 0) {
+        return entry;
+    }
+    uint32_t rawSize, packedSize;
+    uprv_memcpy(&rawSize, bytes + 4, sizeof(rawSize));
+    uprv_memcpy(&packedSize, bytes + 8, sizeof(packedSize));
+    if (rawSize < sizeof(DataHeader) || rawSize > INT32_MAX ||
+            packedSize > static_cast<uint32_t>(length - 12)) {
+        *error = U_INVALID_FORMAT_ERROR;
+        return nullptr;
+    }
+    length = static_cast<int32_t>(rawSize);
+    auto& slot = gShotTables[bytes[3]];
+    DataHeader* existing = slot.load(std::memory_order_acquire);
+    if (existing != nullptr) {
+        return existing;
+    }
+    auto* table = static_cast<DataHeader*>(uprv_malloc(rawSize));
+    if (table == nullptr) {
+        *error = U_MEMORY_ALLOCATION_ERROR;
+        return nullptr;
+    }
+    size_t size = rawSize;
+    if (BrotliDecoderDecompress(packedSize, bytes + 12, &size,
+                                reinterpret_cast<uint8_t*>(table)) !=
+            BROTLI_DECODER_RESULT_SUCCESS || size != rawSize) {
+        uprv_free(table);
+        *error = U_INVALID_FORMAT_ERROR;
+        return nullptr;
+    }
+    if (!slot.compare_exchange_strong(existing, table)) {
+        uprv_free(table);
+        return existing;
+    }
+    return table;
+}
+#endif
+
 #if !defined(ICU_DATA_DIR_WINDOWS)
 static UDataFileAccess  gDataFileAccess = UDATA_DEFAULT_ACCESS;  // Access not synchronized.
                                                                  // Modifying is documented as thread-unsafe.
@@ -135,6 +186,11 @@ udata_cleanup()
         gCommonICUDataArray[i] = nullptr;
     }
     gHaveTriedToLoadCommonData = 0;
+#if defined(SHOTIUM_PACKED_ICU)
+    for (auto& slot : gShotTables) {
+        uprv_free(slot.exchange(nullptr));
+    }
+#endif
 
     return true;                   /* Everything was cleaned up */
 }
@@ -1063,6 +1119,15 @@ static UDataMemory *doLoadFromCommonData(UBool isICUData, const char * /*pkgName
 
             /* look up the data piece in the common data */
             pHeader=pCommonData->vFuncs->Lookup(pCommonData, tocEntryName, &length, subErrorCode);
+#if defined(SHOTIUM_PACKED_ICU)
+            // Never interpret bytes from application or file data as SB1.
+            if (pHeader && pCommonData->pHeader == &U_ICUDATA_ENTRY_POINT) {
+                pHeader = openShotTable(pHeader, length, pErrorCode);
+                if (pHeader == nullptr) {
+                    return nullptr;
+                }
+            }
+#endif
 #ifdef UDATA_DEBUG
             fprintf(stderr, "%s: pHeader=%p - %s\n", tocEntryName, (void*) pHeader, u_errorName(*subErrorCode));
 #endif

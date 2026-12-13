@@ -91,8 +91,8 @@ class PLATFORM_EXPORT ParkableImageImpl final
   // unparked it).
   void Unpark() EXCLUSIVE_LOCKS_REQUIRED(lock_);
 
-  // Tries to write the data from |rw_buffer_| to disk. Then, if the data is
-  // successfully written to disk, posts a task to discard |rw_buffer_|.
+  // Write a snapshot, discard the frozen buffer when no readers remain,
+  // and release the task's reference on the main thread.
   static void WriteToDiskInBackground(
       scoped_refptr<ParkableImageImpl>,
       scoped_refptr<base::SingleThreadTaskRunner> callback_task_runner)
@@ -102,11 +102,6 @@ class PLATFORM_EXPORT ParkableImageImpl final
   // provided |buffer|.
   static size_t ReadFromDiskIntoBuffer(DiskDataMetadata* on_disk_metadata,
                                        base::span<uint8_t> buffer);
-
-  // Attempt to discard the data. This should only be called after we've written
-  // the data to disk. Fails if the image can not be parked at the time this is
-  // called for whatever reason.
-  void MaybeDiscardData() LOCKS_EXCLUDED(lock_);
 
   // Discards the data in |rw_buffer_|. Caller is responsible for making sure
   // this is only called when the image can be parked.
@@ -157,6 +152,8 @@ class PLATFORM_EXPORT ParkableImage final
  public:
   // Factory method to construct a ParkableImage.
   static scoped_refptr<ParkableImage> Create(size_t initial_capacity = 0);
+  static scoped_refptr<ParkableImage> CreateWithData(
+      Vector<Vector<char>>&& blocks);
 
   // Creates a read-only snapshot of the ParkableImage. This can be used
   // from other threads.

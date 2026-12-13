@@ -469,6 +469,28 @@ void WebPResetDecParams(WebPDecParams* const params) {
 // "Into" decoding variants
 
 // Main flow
+// A lossless batch contains up to 16 rows. A lossy batch can include a
+// 16-row macroblock, 8 deferred filter rows and 1 pending upsampled row.
+// Use the normal checked allocator with the real scratch dimensions.
+static VP8StatusCode AllocateOutput(const VP8Io* const io,
+                                    int is_lossless,
+                                    WebPDecParams* const params) {
+  int height = io->height;
+  if (params->rows != NULL) {
+    if (io->width != params->rows->width || height != params->rows->height) {
+      return VP8_STATUS_INVALID_PARAM;
+    }
+    if (is_lossless && WebPUseNativeLosslessRows(params)) {
+      params->output->width = io->width;
+      params->output->height = height;
+      return VP8_STATUS_OK;
+    }
+    height = WEBP_OUTPUT_BATCH_ROWS;
+  }
+  return WebPAllocateDecBuffer(io->width, height, params->options,
+                               params->output);
+}
+
 WEBP_NODISCARD static VP8StatusCode DecodeInto(
     const uint8_t* WEBP_COUNTED_BY(data_size) const data, size_t data_size,
     WebPDecParams* const params) {
@@ -499,14 +521,16 @@ WEBP_NODISCARD static VP8StatusCode DecodeInto(
     }
     dec->alpha_data = headers.alpha_data;
     dec->alpha_data_size = headers.alpha_data_size;
+    // Preprocessed alpha can require dequantization over the full plane.
+    dec->stream_alpha = params->rows != NULL && headers.alpha_data_size > 0 &&
+                        (headers.alpha_data[0] & 0x30) == 0;
 
     // Decode bitstream header, update io->width/io->height.
     if (!VP8GetHeaders(dec, &io)) {
       status = dec->status;  // An error occurred. Grab error status.
     } else {
       // Allocate/check output buffers.
-      status = WebPAllocateDecBuffer(io.width, io.height, params->options,
-                                     params->output);
+      status = AllocateOutput(&io, headers.is_lossless, params);
       if (status == VP8_STATUS_OK) {  // Decode
         // This change must be done before calling VP8Decode()
         dec->mt_method =
@@ -527,8 +551,7 @@ WEBP_NODISCARD static VP8StatusCode DecodeInto(
       status = dec->status;  // An error occurred. Grab error status.
     } else {
       // Allocate/check output buffers.
-      status = WebPAllocateDecBuffer(io.width, io.height, params->options,
-                                     params->output);
+      status = AllocateOutput(&io, headers.is_lossless, params);
       if (status == VP8_STATUS_OK) {  // Decode
         if (!VP8LDecodeImage(dec)) {
           status = dec->status;
@@ -548,6 +571,25 @@ WEBP_NODISCARD static VP8StatusCode DecodeInto(
     }
   }
   return status;
+}
+
+int WebPDecodeRows(const uint8_t* data, size_t size, WEBP_CSP_MODE colorspace,
+                   const WebPRowOutput* rows) {
+  WebPDecParams params;
+  WebPDecBuffer buf;
+  if (data == NULL || rows == NULL || rows->put == NULL ||
+      (colorspace != MODE_RGBA && colorspace != MODE_rgbA &&
+       colorspace != MODE_BGRA && colorspace != MODE_bgrA) ||
+      !WebPInitDecBuffer(&buf)) {
+    return 0;
+  }
+  WebPResetDecParams(&params);
+  params.output = &buf;
+  params.rows = rows;
+  buf.colorspace = colorspace;
+  if (DecodeInto(data, size, &params) != VP8_STATUS_OK) return 0;
+  WebPFreeDecBuffer(&buf);
+  return params.last_y == rows->height;
 }
 
 // Helpers

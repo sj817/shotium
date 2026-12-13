@@ -431,14 +431,18 @@ scoped_refptr<const SharedBuffer> ImageResource::ResourceBuffer() const {
 
 void ImageResource::AppendData(
     std::variant<SegmentedBuffer, base::span<const char>> data) {
-  // We don't have a BackgroundResponseProcessor for ImageResources. So this
-  // method must be called with a `span<const char>` data.
-  CHECK(std::holds_alternative<base::span<const char>>(data));
-  base::span<const char> span = std::get<base::span<const char>>(data);
   if (multipart_parser_) {
-    multipart_parser_->AppendData(span);
+    // Multipart delivery is streamed by the network loader.
+    multipart_parser_->AppendData(std::get<base::span<const char>>(data));
   } else {
-    Resource::AppendData(span);
+    // A SegmentedBuffer is the whole response. Finish() follows immediately
+    // and can transfer its only copy to the decoder. An intermediate update
+    // would needlessly create an incremental decoder and copy every byte.
+    const bool complete = std::holds_alternative<SegmentedBuffer>(data);
+    Resource::AppendData(std::move(data));
+    if (complete) {
+      return;
+    }
 
     // Update the image immediately if needed.
     //
@@ -566,13 +570,11 @@ void ImageResource::Finish(base::TimeTicks load_finish_time,
     if (Data())
       UpdateImageAndClearBuffer();
   } else {
-    UpdateImage(Data(), ImageResourceContent::kUpdateImage, true);
-    // As encoded image data can be obtained from Image::Data() via `content_`
-    // (see ResourceBuffer()), we don't have to keep `data_`. Let's
-    // clear it. As for the lifetimes of `content_` and `data_`, see this
-    // document:
-    // https://docs.google.com/document/d/1v0yTAZ6wkqX2U_M6BNIGUJpM1s0TIw1VsqpxoL7aciY/edit?usp=sharing
+    // ResourceBuffer() can read encoded bytes from the image once it owns
+    // them. Drop the resource's reference before passing the buffer on.
+    scoped_refptr<SharedBuffer> body = Data();
     ClearData();
+    UpdateImage(std::move(body), ImageResourceContent::kUpdateImage, true);
   }
 
   if (!enforce_integrity) {

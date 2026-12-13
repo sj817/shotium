@@ -49,7 +49,7 @@ private:
         // (top-left) pixel of the current frame (which may be offset from
         // `pixels` if the current frame is a sub-rect of the full image).
         // After decoding a non-interlaced row this moves (by `fDstRowStride`)
-        // to the next row.
+        // to the next row. Scanline decoding sets a new bounded span per call.
         SkSpan<uint8_t> fDst;
 
         // Size of a row (in bytes) in the full image.  Based on `rowBytes`
@@ -152,6 +152,10 @@ private:
                        size_t rowBytes,
                        const Options&,
                        int* rowsDecoded) override;
+    Result onStartScanlineDecode(const SkImageInfo& info, const Options& options) override;
+    int onGetScanlines(void* dst, int count, size_t rowBytes) override;
+    bool onSkipScanlines(int count) override;
+
     bool onSupportsIncrementalDecode(const SkImageInfo&) override { return true; }
     Result onStartIncrementalDecode(const SkImageInfo& dstInfo,
                                     void* pixels,

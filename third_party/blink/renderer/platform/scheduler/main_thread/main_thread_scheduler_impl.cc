@@ -950,6 +950,13 @@ void MainThreadSchedulerImpl::PerformMicrotaskCheckpoint() {
   // which held JavaScript promise reactions. Only the
   // per-AgentGroupScheduler EventLoops below have microtasks now.
 
+  // A page with many SVG images can have many isolated agents. Skip copying
+  // their weak sets after every task when all the native queues are empty.
+  if (internal::ProcessState::Get()->queued_microtasks.load(
+          std::memory_order_relaxed) == 0) {
+    return;
+  }
+
   // Perform a microtask checkpoint for each AgentSchedulingGroup. This
   // really should only be the ones that are not frozen but AgentSchedulingGroup
   // does not have that concept yet.

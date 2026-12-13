@@ -20,7 +20,6 @@
 #include "shot/shot_bytes.h"
 #include "shot/shot_request.h"
 #include "third_party/blink/renderer/platform/heap/persistent.h"
-#include "third_party/skia/include/core/SkBitmap.h"
 #include "third_party/skia/include/core/SkRefCnt.h"
 #include "ui/gfx/geometry/rect.h"
 #include "url/gurl.h"
@@ -36,6 +35,7 @@ class Page;
 namespace shot {
 
 struct CaptureStats;
+struct ImageBuffers;
 
 // Logs the process's memory at `stage` when SHOT_PROFILE is set; see the
 // definition for what it reports.
@@ -129,11 +129,10 @@ class ShotRenderer {
   ShotRenderer& operator=(const ShotRenderer&) = delete;
   ~ShotRenderer();
 
-  // Lets go of everything kept between captures for the next one's sake: the
-  // page a small capture left attached for the idle turn to detach, and the
-  // bitmap it rasters into. For an explicit release of memory, which is the
-  // one time keeping either warm is the wrong call.
-  void ReleaseRetained();
+  // Detach the page before collection and release raster scratch. The
+  // first idle timer may keep a small set of slow-to-decode thumbnails.
+  void ReleaseRetained(bool keep_idle_thumbnails);
+  void ReleaseIdleBuffers();
 
   // Tells the renderer this process renders one document and exits. What
   // that changes is the work done after the image is handed over for the
@@ -268,6 +267,7 @@ class ShotRenderer {
   // task runner to post to.
   void TearDownWhenIdle();
   void TearDownIfStill(uint64_t serial);
+  void CollectDetachedPages();
 
   // Brings up the Page/LocalFrame/Document. Separate from Render() only so the
   // failure points are named.
@@ -322,15 +322,10 @@ class ShotRenderer {
   bool reclaim_after_render_ = true;
   // Body bytes fetched by the captures that have been torn down since the last
   // collection, which is what the cppgc heap size does not see; see the
-  // between-captures collection in RenderDocument().
+  // budget in CollectDetachedPages().
   size_t uncollected_external_bytes_ = 0;
-  // The bitmap a capture that ImageStream::IsSmall() rasters into, kept from
-  // one capture to the next so that the same size need not be allocated and
-  // faulted in again, and the strip surfaces its raster threads use, kept
-  // the same way. A larger capture resets the bitmap and uses the stream's
-  // bounded window instead.
-  SkBitmap small_bitmap_;
-  std::vector<SkBitmap> small_scratch_;
+  // Only the active raster job may use these. DrainRaster before releasing.
+  std::unique_ptr<ImageBuffers> image_buffers_;
   // Which page is attached, counting up from CreatePage(); what a deferred
   // TearDownIfStill() checks before detaching.
   uint64_t page_serial_ = 0;

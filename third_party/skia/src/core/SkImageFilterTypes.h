@@ -1108,6 +1108,9 @@ public:
                                        sk_sp<SkColorSpace>,
                                        const SkSurfaceProps* props=nullptr) const = 0;
 
+    // Whether non-opaque devices returned by makeDevice start transparent.
+    virtual bool initializesTransparentPixels() const { return false; }
+
     // For input images to be processed by image filters
     virtual sk_sp<SkSpecialImage> makeImage(const SkIRect& subset, sk_sp<SkImage> image) const = 0;
 

@@ -55,6 +55,7 @@ source_set("util") {
 }
 
 source_set("impl") {
+  configs += [ "//build/config/compiler:shot_compact" ]
   visibility = [ ":*" ]
   public = [
     "ipcz/api_context.h",

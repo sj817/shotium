@@ -194,7 +194,6 @@ int Main(int argc, const char** argv) {
   // field and not a constant.
   request.allow_file_access = true;
   // --stdin: the bytes go with the request rather than through a file.
-  request.document = std::move(prepared->document);
 
   if (prepared->options.tile_height > 0) {
     request.tile = shot::Tile{prepared->options.tile_height};
@@ -205,7 +204,8 @@ int Main(int argc, const char** argv) {
                        ? output.InsertBeforeExtensionASCII("-{n}")
                              .AsUTF8Unsafe()
                        : output.AsUTF8Unsafe();
-    auto tiles = shot::CaptureTiles(**runtime, request);
+    auto tiles = shot::CaptureTiles(**runtime, request, /*out_stats=*/nullptr,
+                                    std::move(prepared->document));
     if (!tiles.has_value()) {
       LOG(ERROR) << "shot: " << tiles.error();
       return shot::kCaptureExitCode;
@@ -222,7 +222,8 @@ int Main(int argc, const char** argv) {
   // image never has to exist in this process as a whole. The write below is
   // the fallback for an engine that handed the bytes back instead.
   request.path = prepared->options.output_path.AsUTF8Unsafe();
-  auto image = shot::Capture(**runtime, request);
+  auto image = shot::Capture(**runtime, request, /*out_stats=*/nullptr,
+                             std::move(prepared->document));
   stages.Mark("capture");
   if (!image.has_value()) {
     LOG(ERROR) << "shot: " << image.error();

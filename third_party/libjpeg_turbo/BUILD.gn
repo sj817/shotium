@@ -23,6 +23,7 @@ source_set("libjpeg_headers") {
     "src/jmorecfg.h",
     "src/jpeglib.h",
     "src/jpeglibmangler.h",
+    "src/jrows.h",
   ]
 }
 
@@ -313,6 +314,7 @@ libjpeg_sources = libjpeg12_sources + [
                     "src/jfdctflt.c",
                     "src/jmemmgr.c",
                     "src/jmemnobs.c",
+                    "src/jrows.c",
                     "src/jpeg_nbits.c",
                   ]
 

@@ -17,8 +17,10 @@
 #include "src/core/SkGaussFilter.h"
 #include "src/core/SkVx.h"
 
+#include <algorithm>
 #include <cmath>
 #include <climits>
+#include <cstring>
 
 namespace {
 
@@ -86,7 +88,8 @@ public:
         fWeight = static_cast<uint64_t>(round(1.0 / divisor * (1ull << 32)));
     }
 
-    size_t bufferSize() const { return fPass0Size + fPass1Size + fPass2Size; }
+    // Both directions share the same queues, with room for four A8 rows.
+    size_t bufferSize() const { return 4 * (fPass0Size + fPass1Size + fPass2Size); }
 
     int    border()     const { return fBorder; }
 
@@ -107,8 +110,36 @@ public:
             , fBuffer2End{buffer2End}
         { }
 
+        // The straight sides of a rounded shadow repeat entire scanlines.
+        // The result is transposed, so the duplicates are adjacent in memory.
+        void blurRows(const uint8_t* src, int width, int rows, size_t srcStride,
+                      uint8_t* dst, size_t dstStride, int dstRows) const {
+            for (int y = 0; y < rows;) {
+                const uint8_t* row = src + y * srcStride;
+                int end = y + 1;
+                while (end < rows && !std::memcmp(row, src + end * srcStride, width)) {
+                    ++end;
+                }
+                if (end == y + 1 && rows - y >= 4 && width >= 32 && fBuffer0End != fBuffer0 &&
+                    std::memcmp(row + srcStride, row + 2 * srcStride, width) != 0 &&
+                    std::memcmp(row + 2 * srcStride, row + 3 * srcStride, width) != 0) {
+                    this->blurFour(row, width, srcStride, dst + y, dstStride, dstRows);
+                    y += 4;
+                    continue;
+                }
+                this->blur(row, row + width, dst + y, dstStride, dstRows);
+                if (end > y + 1) {
+                    for (int x = 0; x < dstRows; ++x) {
+                        auto* out = dst + x * dstStride + y;
+                        std::memset(out + 1, *out, end - y - 1);
+                    }
+                }
+                y = end;
+            }
+        }
+
         template <typename AlphaIter> void blur(const AlphaIter srcBegin, const AlphaIter srcEnd,
-                    uint8_t* dst, int dstStride, uint8_t* dstEnd) const {
+                    uint8_t* dst, size_t dstStride, int dstRows) const {
             auto buffer0Cursor = fBuffer0;
             auto buffer1Cursor = fBuffer1;
             auto buffer2Cursor = fBuffer2;
@@ -120,13 +151,14 @@ public:
             uint32_t sum2 = 0;
 
             // Consume the source generating pixels.
-            for (AlphaIter src = srcBegin; src < srcEnd; ++src, dst += dstStride) {
+            int out = 0;
+            for (AlphaIter src = srcBegin; src < srcEnd; ++src) {
                 uint32_t leadingEdge = *src;
                 sum0 += leadingEdge;
                 sum1 += sum0;
                 sum2 += sum1;
 
-                *dst = this->finalScale(sum2);
+                dst[out++ * dstStride] = this->finalScale(sum2);
 
                 sum2 -= *buffer2Cursor;
                 *buffer2Cursor = sum1;
@@ -148,7 +180,7 @@ public:
                 sum1 += sum0;
                 sum2 += sum1;
 
-                *dst = this->finalScale(sum2);
+                dst[out++ * dstStride] = this->finalScale(sum2);
 
                 sum2 -= *buffer2Cursor;
                 *buffer2Cursor = sum1;
@@ -161,8 +193,6 @@ public:
                 sum0 -= *buffer0Cursor;
                 *buffer0Cursor = leadingEdge;
                 buffer0Cursor = (buffer0Cursor + 1) < fBuffer0End ? buffer0Cursor + 1 : fBuffer0;
-
-                dst += dstStride;
             }
 
             // Starting from the right, fill in the rest of the buffer.
@@ -170,16 +200,14 @@ public:
 
             sum0 = sum1 = sum2 = 0;
 
-            uint8_t* dstCursor = dstEnd;
             AlphaIter src = srcEnd;
-            while (dstCursor > dst) {
-                dstCursor -= dstStride;
+            while (dstRows > out) {
                 uint32_t leadingEdge = *(--src);
                 sum0 += leadingEdge;
                 sum1 += sum0;
                 sum2 += sum1;
 
-                *dstCursor = this->finalScale(sum2);
+                dst[--dstRows * dstStride] = this->finalScale(sum2);
 
                 sum2 -= *buffer2Cursor;
                 *buffer2Cursor = sum1;
@@ -200,6 +228,48 @@ public:
 
         uint8_t finalScale(uint32_t sum) const {
             return SkTo<uint8_t>((fWeight * sum + kHalf) >> 32);
+        }
+
+        // Consecutive rows produce adjacent bytes in the transposed result. Run
+        // the same three integer sums on four distinct rows in parallel. The
+        // first two queues have the same length. An even window needs one more
+        // slot on the last queue, held in delayed so they share one cursor.
+        void blurFour(const uint8_t* src, int width, size_t srcStride,
+                      uint8_t* dst, size_t dstStride, int dstRows) const {
+            using skvx::uint4;
+            const auto count = fBuffer0End - fBuffer0;
+            const bool extra = fBuffer2End - fBuffer2 > count;
+            auto* cursor = fBuffer0;
+            auto* end = cursor + 12 * count;
+            std::fill(cursor, end, 0u);
+            uint4 sum0(0), sum1(0), sum2(0), delayed(0);
+            auto step = [&](int x, uint4 input) {
+                sum0 += input;
+                sum1 += sum0;
+                sum2 += sum1;
+                auto scaled = (skvx::cast<uint64_t>(sum2) * fWeight + kHalf) >> 32;
+                skvx::cast<uint8_t>(scaled).store(dst + x * dstStride);
+
+                uint4 oldest = uint4::Load(cursor + 8);
+                sum2 -= extra ? delayed : oldest;
+                delayed = oldest;
+                sum1.store(cursor + 8);
+                sum1 -= uint4::Load(cursor + 4);
+                sum0.store(cursor + 4);
+                sum0 -= uint4::Load(cursor);
+                input.store(cursor);
+                cursor += 12;
+                if (cursor == end) {
+                    cursor = fBuffer0;
+                }
+            };
+            for (int x = 0; x < width; ++x) {
+                const uint8_t* p = src + x;
+                step(x, uint4{p[0], p[srcStride], p[2 * srcStride], p[3 * srcStride]});
+            }
+            for (int x = width; x < dstRows; ++x) {
+                step(x, uint4(0));
+            }
         }
 
         uint64_t  fWeight;
@@ -1014,26 +1084,18 @@ SkIPoint SkMaskBlurFilter::blur(const SkMask& src, SkMaskBuilder* dst) const {
             auto start = SkMask::AlphaIter<SkMask::kBW_Format>(bwStart, 0);
             auto end = SkMask::AlphaIter<SkMask::kBW_Format>(bwStart + (srcW / 8), srcW % 8);
             for (int y = 0; y < srcH; ++y, start >>= src.fRowBytes, end >>= src.fRowBytes) {
-                auto tmpStart = &tmp[y];
-                scanW.blur(start, end, tmpStart, tmpW, tmpStart + tmpW * tmpH);
+                scanW.blur(start, end, tmp + y, tmpW, tmpH);
             }
         } break;
-        case SkMask::kA8_Format: {
-            const uint8_t* a8Start = src.fImage;
-            auto start = SkMask::AlphaIter<SkMask::kA8_Format>(a8Start);
-            auto end = SkMask::AlphaIter<SkMask::kA8_Format>(a8Start + srcW);
-            for (int y = 0; y < srcH; ++y, start >>= src.fRowBytes, end >>= src.fRowBytes) {
-                auto tmpStart = &tmp[y];
-                scanW.blur(start, end, tmpStart, tmpW, tmpStart + tmpW * tmpH);
-            }
-        } break;
+        case SkMask::kA8_Format:
+            scanW.blurRows(src.fImage, srcW, srcH, src.fRowBytes, tmp, tmpW, tmpH);
+            break;
         case SkMask::kARGB32_Format: {
             const uint32_t* argbStart = reinterpret_cast<const uint32_t*>(src.fImage);
             auto start = SkMask::AlphaIter<SkMask::kARGB32_Format>(argbStart);
             auto end = SkMask::AlphaIter<SkMask::kARGB32_Format>(argbStart + srcW);
             for (int y = 0; y < srcH; ++y, start >>= src.fRowBytes, end >>= src.fRowBytes) {
-                auto tmpStart = &tmp[y];
-                scanW.blur(start, end, tmpStart, tmpW, tmpStart + tmpW * tmpH);
+                scanW.blur(start, end, tmp + y, tmpW, tmpH);
             }
         } break;
         case SkMask::kLCD16_Format: {
@@ -1041,8 +1103,7 @@ SkIPoint SkMaskBlurFilter::blur(const SkMask& src, SkMaskBuilder* dst) const {
             auto start = SkMask::AlphaIter<SkMask::kLCD16_Format>(lcdStart);
             auto end = SkMask::AlphaIter<SkMask::kLCD16_Format>(lcdStart + srcW);
             for (int y = 0; y < srcH; ++y, start >>= src.fRowBytes, end >>= src.fRowBytes) {
-                auto tmpStart = &tmp[y];
-                scanW.blur(start, end, tmpStart, tmpW, tmpStart + tmpW * tmpH);
+                scanW.blur(start, end, tmp + y, tmpW, tmpH);
             }
         } break;
         default:
@@ -1052,13 +1113,7 @@ SkIPoint SkMaskBlurFilter::blur(const SkMask& src, SkMaskBuilder* dst) const {
     // Blur vertically (scan in memory order because of the transposition),
     // and transpose back to the original orientation.
     const PlanGauss::Scan& scanH = planH.makeBlurScan(tmpW, buffer);
-    for (int y = 0; y < tmpH; y++) {
-        auto tmpStart = &tmp[y * tmpW];
-        auto dstStart = &dst->image()[y];
-
-        scanH.blur(tmpStart, tmpStart + tmpW,
-                   dstStart, dst->fRowBytes, dstStart + dst->fRowBytes * dstH);
-    }
+    scanH.blurRows(tmp, tmpW, tmpH, tmpW, dst->image(), dst->fRowBytes, dstH);
 
     return {SkTo<int32_t>(borderW), SkTo<int32_t>(borderH)};
 }

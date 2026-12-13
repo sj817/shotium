@@ -19,6 +19,7 @@
 #include "src/dec/common_dec.h"
 #include "src/dsp/dsp.h"
 #include "src/enc/cost_enc.h"
+#include "src/enc/picture_csp_enc.h"
 #include "src/enc/vp8i_enc.h"
 #include "src/enc/vp8li_enc.h"
 #include "src/utils/utils.h"
@@ -332,7 +333,8 @@ int WebPReportProgress(const WebPPicture* const pic, int percent,
 }
 //------------------------------------------------------------------------------
 
-int WebPEncode(const WebPConfig* config, WebPPicture* pic) {
+static int EncodeInternal(const WebPConfig* config, WebPPicture* pic,
+                          int consume_argb) {
   int ok = 0;
   if (pic == NULL) return 0;
 
@@ -408,8 +410,16 @@ int WebPEncode(const WebPConfig* config, WebPPicture* pic) {
       WebPReplaceTransparentPixels(pic, 0x000000);
     }
 
-    ok = VP8LEncodeImage(config, pic);  // Sets pic->error in case of problem.
+    ok = VP8LEncodeImage(config, pic, consume_argb);
   }
 
   return ok;
+}
+
+int WebPEncode(const WebPConfig* config, WebPPicture* pic) {
+  return EncodeInternal(config, pic, /*consume_argb=*/0);
+}
+
+int WebPEncodeLosslessInPlace(const WebPConfig* config, WebPPicture* pic) {
+  return EncodeInternal(config, pic, /*consume_argb=*/1);
 }

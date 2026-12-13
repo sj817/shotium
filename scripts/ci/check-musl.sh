@@ -8,8 +8,11 @@ case "$PLATFORM" in
   *) echo "unsupported musl verification target: $PLATFORM" >&2; exit 1 ;;
 esac
 
+# The delayed webfont check needs a real serif fallback during layout.
+# Alpine's base image has neither a fontconfig configuration nor any fonts.
 apk add --no-cache \
-  7zip build-base ca-certificates cargo dotnet8-sdk git go maven nodejs npm \
+  7zip build-base ca-certificates cargo dotnet8-sdk fontconfig font-dejavu \
+  git go maven nodejs npm \
   openjdk21-jdk python3 rust
 git config --global --add safe.directory /work
 npm install --global pnpm@9.15.9

@@ -1,9 +1,7 @@
-import {spawn} from 'node:child_process';
 import {EventEmitter} from 'node:events';
 import fs from 'node:fs';
-import net from 'node:net';
+import type {Socket} from 'node:net';
 import path from 'node:path';
-import {fileURLToPath} from 'node:url';
 
 import type {
   CaptureStats,
@@ -19,6 +17,7 @@ import type {
 import {resolveStartOptions} from './config.js';
 import {emptyStats} from './engine.js';
 import {endpointFor} from './endpoint.js';
+import {moduleDirectory, nodeRequire} from './node.js';
 import {
   DAEMON_CAPABILITIES,
   DAEMON_PROTOCOL_VERSION,
@@ -27,14 +26,11 @@ import {
 } from './protocol.js';
 import {timeoutFor, toRequest, toTilesRequest} from './request.js';
 
-// ESM has no __dirname. This is the same thing, from the module's own URL.
-const HERE = path.dirname(fileURLToPath(import.meta.url));
-
 // The detached daemon's entry point, which is a build output beside this one.
 // It is spawned as `node <path>`, so it has to be a file on disk with a name
 // that does not move -- see tsdown.config.ts, where it is an entry of its own
 // for exactly that reason.
-const DAEMON_MAIN = path.join(HERE, 'daemon_main.js');
+const DAEMON_MAIN = path.join(moduleDirectory, 'daemon_main.js');
 // How long to wait for a daemon this process just started to bind its
 // endpoint. Binding happens after the workers are spawned but before they are
 // warm, so this covers process startup and nothing else.
@@ -97,7 +93,7 @@ interface ResolvedDaemonOptions {
 // back one at a time -- there is one renderer on the other side -- so this
 // saves the round trips, not the renders.
 class DaemonClient extends EventEmitter {
-  private readonly socket: net.Socket;
+  private readonly socket: Socket;
   private readonly endpointPath: string;
   private readonly pending = new Map<number, Pending>();
   private nextId = 1;
@@ -107,7 +103,7 @@ class DaemonClient extends EventEmitter {
   private payloads: Buffer[] = [];
   private reader = new FrameReader();
 
-  constructor(socket: net.Socket, endpoint: string) {
+  constructor(socket: Socket, endpoint: string) {
     super();
     this.socket = socket;
     this.endpointPath = endpoint;
@@ -267,6 +263,7 @@ class DaemonClient extends EventEmitter {
 // sort of thing a status query should do.
 function connectOnly(endpoint: string): Promise<DaemonClient> {
   return new Promise<DaemonClient>((resolve, reject) => {
+    const net = nodeRequire('node:net') as typeof import('node:net');
     const socket = net.connect(endpoint);
     const onError = (error: Error) => {
       socket.destroy();
@@ -384,6 +381,7 @@ function spawnDaemon(options: ResolvedDaemonOptions): void {
     logFd = fs.openSync(options.logFile, 'a');
     stdio = ['ignore', logFd, logFd];
   }
+  const {spawn} = nodeRequire('node:child_process') as typeof import('node:child_process');
   const child = spawn(process.execPath, [DAEMON_MAIN, encoded], {
     detached: true,
     stdio,

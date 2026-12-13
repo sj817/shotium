@@ -117,9 +117,8 @@ jobs:
         # the one start a caller gets -- and it would do it on a machine that
         # merely required the package to read its version.
         #
-        # require() rather than import, because the package is an ES module and
-        # a CommonJS caller reaching one is the case that breaks first. It needs
-        # node 22.12 or 20.19, which this job has.
+        # Load both entry points in one process. The public CommonJS entry
+        # and the ESM wrapper must share one engine even when mixed.
         #
         # There is no addon on this runner, and that is the point: none of this
         # may touch one. The engine ships in a platform package that is an
@@ -127,7 +126,13 @@ jobs:
         # able to load the package and get a legible error later.
         run: |
           node -e '
-            const s = require("./dist/index.js");
+            const s = require(".");
+            const esm = require("./dist/index.js");
+            for (const name of Object.keys(esm)) {
+              if (name !== "__esModule" && s[name] !== esm[name]) {
+                throw new Error("two copies of " + name);
+              }
+            }
             if (typeof s.screenshot !== "function") throw new Error("no screenshot()");
             if (typeof s.runtime.start !== "function") throw new Error("no runtime.start()");
             if (typeof s.daemon.connect !== "function") throw new Error("no daemon.connect()");
@@ -250,7 +255,7 @@ jobs:
             if (at < 0) throw new Error("npm pack --json printed no array");
             const [entry] = JSON.parse(raw.slice(at));
             const names = entry.files.map((f) => f.path).sort();
-            const missing = ["dist/index.js", "dist/index.d.ts",
+            const missing = ["dist/index.js", "dist/index.cjs", "dist/index.d.ts", "dist/index.d.cts",
                              "dist/daemon_main.js", "dist/cli.js",
                              "package.json", "README.md", "README.zh.md"]
                 .filter((f) => !names.includes(f));

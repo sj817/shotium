@@ -88,17 +88,16 @@ class Bytes::Writer {
   base::expected<Bytes, std::string> Finish();
 
  private:
+  void ReservePages(size_t capacity);
   bool MoveToHeap();
   // File mode: writes what is staged.
   bool Flush();
 
   base::File file_;
-  // File mode: the bytes not yet written. Encoders hand over a few kilobytes
-  // at a time -- libpng writes each IDAT chunk as a header, the data and a
-  // CRC -- and a system call for each of those cost a 67 MB PNG four hundred
-  // milliseconds; so they are collected here and written in runs.
+  // Coalesce small writes. A complete large PNG chunk bypasses the stage.
   std::vector<uint8_t> stage_;
   std::vector<uint8_t> heap_;
+  size_t pending_capacity_ = 0;
   uintptr_t pages_ = 0;
   size_t reserved_ = 0;
   size_t committed_ = 0;

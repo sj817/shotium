@@ -4,6 +4,8 @@
 
 #include "third_party/blink/renderer/platform/network/network_utils.h"
 
+#include <string_view>
+
 #include "base/metrics/histogram_functions.h"
 #include "base/strings/string_util.h"
 #include "base/timer/elapsed_timer.h"
@@ -72,9 +74,22 @@ std::tuple<int, ResourceResponse, scoped_refptr<SharedBuffer>> ParseDataURL(
   std::string data_string;
   scoped_refptr<net::HttpResponseHeaders> headers;
 
-  net::Error result =
-      net::DataURL::BuildResponse(GURL(url), method.Ascii(), &utf8_mime_type,
-                                  &utf8_charset, &data_string, &headers);
+  net::Error result;
+  if (url.IsValid() && url.ProtocolIsData() && !url.HasFragmentIdentifier()) {
+    // GURL would allocate another full copy of an embedded image or font.
+    // Without a fragment, GetContent() is exactly GURL::GetContentPiece().
+    StringUtf8Adaptor spec(url.GetString());
+    result = net::DataURL::BuildResponseFromContent(
+        url.GetParsed()
+            .GetContent()
+            .MaybeAsViewOn(spec.AsStringView())
+            .value_or(std::string_view()),
+        method.Ascii(), &utf8_mime_type, &utf8_charset, &data_string, &headers);
+  } else {
+    result =
+        net::DataURL::BuildResponse(GURL(url), method.Ascii(), &utf8_mime_type,
+                                    &utf8_charset, &data_string, &headers);
+  }
   if (result != net::OK)
     return std::make_tuple(result, ResourceResponse(), nullptr);
 

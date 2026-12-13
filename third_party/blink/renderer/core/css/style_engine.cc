@@ -30,6 +30,7 @@
 #include "third_party/blink/renderer/core/css/style_engine.h"
 
 #include <algorithm>
+#include <array>
 
 #include "base/auto_reset.h"
 #include "base/containers/adapters.h"
@@ -125,6 +126,7 @@
 #include "third_party/blink/renderer/platform/fonts/font_selector.h"
 #include "third_party/blink/renderer/platform/geometry/physical_size.h"
 #include "third_party/blink/renderer/platform/heap/garbage_collected.h"
+#include "third_party/blink/renderer/platform/heap/persistent.h"
 #include "third_party/blink/renderer/platform/instrumentation/histogram.h"
 #include "third_party/blink/renderer/platform/instrumentation/tracing/trace_event.h"
 #include "third_party/blink/renderer/platform/runtime_enabled_features.h"
@@ -1115,6 +1117,56 @@ void StyleEngine::MarkViewportStyleDirty() {
   GetDocument().ScheduleLayoutTreeUpdateIfNeeded();
 }
 
+namespace {
+
+// Reuse only the parsed rules. Each document gets its own CSSStyleSheet
+// and style resolver. The weak entries disappear on collection, including
+// an explicit memory release.
+struct RecentInlineRules final : GarbageCollected<RecentInlineRules> {
+  RecentInlineRules(const String& source, StyleSheetContents* parsed)
+      : text(source), rules(parsed) {}
+
+  void Trace(Visitor* visitor) const { visitor->Trace(rules); }
+
+  String text;
+  Member<StyleSheetContents> rules;
+  bool checked = false;
+
+  StyleSheetContents* Find(const String& source,
+                           const CSSParserContext& context) {
+    if (text != source || !rules->IsCacheableForResource() ||
+        !rules->ParserContext() || *rules->ParserContext() != context) {
+      return nullptr;
+    }
+    // Resolved resource values must never bypass a new capture's fetches.
+    // Check only when a block repeats. Reject escapes and URL-bearing
+    // functions (including image-set with string sources).
+    if (!checked) {
+      if (text.contains('\\') ||
+          text.FindIgnoringAsciiCase("url") != kNotFound ||
+          text.FindIgnoringAsciiCase("image") != kNotFound ||
+          text.FindIgnoringAsciiCase("src(") != kNotFound) {
+        return nullptr;
+      }
+      // EnsureRuleSet rechecks the new document's media conditions.
+      // Leave other at-rules (such as @font-face) document-local.
+      for (auto pos = text.find('@'); pos != kNotFound;
+           pos = text.find('@', pos + 1)) {
+        const StringView at_rule(text, pos);
+        if (!EqualIgnoringAsciiCase(at_rule.substr(0, 6), "@media") &&
+            !EqualIgnoringAsciiCase(at_rule.substr(0, 9), "@supports")) {
+          return nullptr;
+        }
+      }
+      checked = true;
+    }
+    rules->SetIsUsedFromResourceCache();
+    return rules.Get();
+  }
+};
+
+}  // namespace
+
 CSSStyleSheet* StyleEngine::CreateSheet(
     Element& element,
     const String& text,
@@ -1129,8 +1181,24 @@ CSSStyleSheet* StyleEngine::CreateSheet(
   CSSStyleSheet* style_sheet = nullptr;
   CSSParserContext* inline_context = CSSStyleSheet::InlineParserContext(
       GetDocument(), NullUrl(), GetDocument().Encoding());
-  if (StyleSheetContents* cached =
-          FindStyleSheetContents(text, inline_context)) {
+  // A template often splits its styles across several consecutive tags.
+  using RecentSheets = std::array<WeakPersistent<RecentInlineRules>, 4>;
+  DEFINE_STATIC_LOCAL(RecentSheets, recent, ());
+  const bool eligible = inline_context->IsHTMLDocument() &&
+                        text.length() >= 512 &&
+                        text.CharactersSizeInBytes() <= 65536;
+  StyleSheetContents* cached = FindStyleSheetContents(text, inline_context);
+  if (!cached && eligible) {
+    for (const auto& entry : recent) {
+      if (entry) {
+        cached = entry->Find(text, *inline_context);
+        if (cached) {
+          break;
+        }
+      }
+    }
+  }
+  if (cached) {
     cached->SetRenderBlocking(render_blocking_behavior);
     style_sheet = CSSStyleSheet::CreateInline(cached, element, start_position);
   } else {
@@ -1141,6 +1209,11 @@ CSSStyleSheet* StyleEngine::CreateSheet(
     contents->ParseString(text);
     if (contents->IsCacheableForStyleElement()) {
       AddStyleSheetContents(text, contents);
+      if (eligible) {
+        std::rotate(recent.rbegin(), recent.rbegin() + 1, recent.rend());
+        recent.front() =
+            MakeGarbageCollected<RecentInlineRules>(text, contents);
+      }
     }
   }
 

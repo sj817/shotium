@@ -134,8 +134,11 @@ const TextEncoding& WindowsLatin1Encoding() {
 }
 
 const TextEncoding& UnknownEncoding() {
+  // Unknown is the invalid encoding. Looking up a nonexistent label here
+  // populates the extended codec registry on the first comparison, even
+  // for an ASCII document. Real encoding labels still use that registry.
   DEFINE_THREAD_SAFE_STATIC_LOCAL(const TextEncoding, global_unknown_encoding,
-                                  ("Unknown"));
+                                  ());
   return global_unknown_encoding;
 }
 

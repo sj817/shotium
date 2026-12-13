@@ -34,7 +34,7 @@ CLI / --serve / C ABI / Node addon
   With nothing behind it the hop only adds latency (1-3% on small captures
   awaited one at a time), so it rasters in place. One capture rasters at a
   time: the handover waits for the lane, and anything else that rasters or
-  touches the reusable bitmap (`small_bitmap_`), the `RasterPool` or the
+  touches the retained surfaces and PNG blocks (`image_buffers_`), the `RasterPool` or the
   caches the raster reads (`PurgeMemory`, tiles, large captures) calls
   `DrainRaster()` first. So does every answer given on the engine thread --
   a failure before the paint, a tiles request -- or it overtakes the capture
@@ -52,19 +52,80 @@ CLI / --serve / C ABI / Node addon
   DirectWrite factory. These remove host ClearType/cache variation; they do
   not supply identical fonts to different machines. Compare determinism in
   a controlled environment and use explicit fonts in portable fixtures.
+  On Windows the menu, small-caption and status fonts read their system
+  metrics on first use. Preserve explicit host overrides and the fallback
+  height rules. Long unicode-range lists may share parsed values within
+  one CSS stream after a full match including the delimiter. Skip sorting
+  and merging only for ascending ranges separated by a gap. Windows keeps
+  up to 1024 DirectWrite strikes under the existing byte limit. For plain
+  horizontal Han text, a fragment completely outside a subset's ranges can
+  move directly to the next face if the current face has no substitution
+  tables. Preserve the fallback order, variation selectors and final attempt.
+  Skia selects CPU routines at startup. Its vector raster pipeline must match
+  the original rounding and reciprocal behaviour, including for blend modes.
+  Test colour gradients, transforms and transparent edges when changing it.
+  Workers that need the same large mipmap share its construction. The
+  lock covers the shared cache lookup and construction after lazy pixel
+  generation. Preserve the distinction between Skia's round-down mip
+  filter and the streaming PNG decoder's bilinear rounding.
 - [shot_renderer.cc](../../shot/shot_renderer.cc) implements document setup,
   resource waiting and lifecycle updates. Blink's painted coordinates have a
   32767 CSS-pixel limit. Full-page and tile capture work around it with bounded
   viewport windows; changing the requested output size does not raise it.
+  A fresh HTML frame receives the final URL during initialisation. The
+  synchronous parser takes ownership of the main response and releases its
+  bytes after decoding. Preserve BOM and charset detection, URL resolution
+  and the separate initialisation path for SVG documents.
+  Each capture owns a new frame, document and style resolver. Up to four
+  weak entries can share parsed inline rules for identical text and parser
+  context. Only blocks of at least 512 characters and at most 64 KiB qualify.
+  Resource-bearing functions, escapes and at-rules other than `@media` and
+  `@supports` bypass this cache. Evaluate media conditions in the new frame.
 - Keep the renderer's GC policy intact when changing memory behaviour:
   collection is normally suppressed during capture, has a bounded fallback
-  while waiting, and runs between captures when needed. Dropping the latter
-  can leave a resident engine holding garbage indefinitely. Check the actual
-  `SHOT_WAIT_GC_MB` read site before tuning its threshold.
+  while waiting, and runs between captures when needed. After idle page
+  teardown (or before the next page when requests queue), collect if the
+  heap plus unreclaimed response bytes exceeds 4 MiB. The separate 16 MiB
+  threshold controls early teardown before raster and allocator reclamation.
+  The document owns its font set. Queue the ready notification with a weak
+  reference so a detached document and its images can be collected before
+  raster. `pnpm verify:net` exercises delayed font loading and fallback
+  while `SHOT_WAIT_GC_MB` is low.
 - [shot_image_stream.cc](../../shot/shot_image_stream.cc) handles strip
   rasterisation and encoding. PNG/JPEG and lossy WebP can stream row bands;
   lossless WebP needs the whole image. Preserve image/encoded-data lifetimes,
   tile coordinates and output ownership when changing the strip path.
+  The decoder can take each block of a completed, uniquely owned image body.
+  Move the owning vectors out of the segments, including the final partial
+  block. Moving the const view silently copies the whole response. The
+  parking writer pins the snapshot and writes those blocks in order. Only a
+  complete write can replace the in-memory copy. Start parking while a request
+  is outstanding or during the network-idle wait. A queued final load event
+  alone should not pin the last image for a background write.
+  Once parked, an image of at least 512 KiB can borrow a read-only view of
+  the engine's own temporary file. If mapping fails, read back a copy. Keep
+  the chunk reserved until the last reader has released its view. Reopening
+  a resource URL here could return different pixels or bypass access checks.
+  Static, non-interlaced PNGs eligible for mipmap reduction decode in batches
+  of about 32 KiB. Skia must distinguish a single independent APNG frame
+  from an animation. Compare odd dimensions and semitransparent sources.
+  For YCbCr JPEGs with no embedded profile, Blink may require
+  the original resolution to keep padded MCU edges out of the picture.
+  Preserve that resolution through scanline decode and use the same Skia
+  sampling coordinates as a full bitmap. Sequential JPEGs use Skia scanlines.
+  Progressive JPEGs can deliver pairs of rows once every scan for those
+  rows has finished. Discard the thumbnail on any decode failure and let
+  Blink retry. Keep native JPEG reductions when available. Compare with
+  `SHOT_STREAM_JPEG=0` and `SHOT_THUMBNAILS=0`.
+  Static WebP frames without ICC profiles stream up to 32 decoded rows
+  at a time through the same mip levels. For an exact half, consume row
+  pairs inside the decoder callback and copy the unpaired tail before the
+  decoder reuses its storage. Odd dimensions use Skia's original
+  bilinear stage and quantized coordinates. Set `SHOT_STREAM_WEBP=0` and
+  `SHOT_THUMBNAILS=0` together to compare against full-frame decode.
+  Large captures can advance selected photo strips by up to 640 device rows
+  (`SHOT_DECODE_AHEAD`). Their default worker limit is 12. The memory budget
+  and explicit `SHOT_RASTER_THREADS` override still apply.
 - [shot_capture.cc](../../shot/shot_capture.cc) accepts a local path, `file:`,
   `http:` or `https:` as the main document. Main-document `data:` URLs are
   unsupported; this does not describe the separate subresource-loading rules.
@@ -75,16 +136,85 @@ CLI / --serve / C ABI / Node addon
   `ShotNetwork` is built lazily: with no cache directory nothing in `//net`
   is created until the first http(s) request (`ShotNetwork::EnsureUp()`);
   with one, the context and cache are opened at start so `cacheActive` is
-  answerable, and only the change notifier waits. Subresource bodies are
-  handed to blink directly (`URLLoaderClient::DidReceiveData`), not through
-  a mojo data pipe; keep that path synchronous and in one piece.
+  answerable, and only the change notifier waits. Each asynchronous read
+  holds its storage through completion or cancellation. File and HTTP reads
+  use `Vector<char>::CreateForOverwrite`. Only completed read counts mark
+  bytes as initialized. Shrink each block to that prefix before handing it
+  off. Test a truncated response followed by a successful one. HTTP and local
+  subresources transfer an owned `SegmentedBuffer` in `DidReceiveResponse`.
+  A completed WebP may pin a contiguous block while libwebp borrows its
+  bytes. The first 4 KiB of an unknown-length WebP can suggest a RIFF length
+  for a reservation. Charge it to the existing fetch budget, keep reads at
+  64 KiB or less and enforce the 64 MiB response limit on actual bytes.
+  The hint never terminates a read. Keep fragmented input supported.
+  The main document takes the response string. Keep callbacks, cancellation
+  and accounting on the engine thread. The file queue overlaps at most one
+  read with delivery of the previous response.
 - [shot_image_stream.cc](../../shot/shot_image_stream.cc) writes PNG itself:
   each strip is compressed by the thread that rastered it (zlib level 1, Up
   filter, Sub on a strip's first row) and the runs are concatenated into one
-  deflate stream. A `RowEncoder` that returns `SupportsBlocks()` must keep
-  `EncodeBlock()` thread-safe and `AppendBlock()` in row order. The block's
-  pixmap is borrowed only until `EncodeBlock()` returns; padded PNG strips
-  are encoded directly from their worker surface without an output bitmap.
+  deflate stream. For large opaque strips, a poorly compressed prefix and
+  a noisy tail together allow storing the remaining rows uncompressed.
+  [shot_png.cc](../../shot/shot_png.cc) verifies repeating strips byte for
+  byte, including alpha, before encoding one cycle of up to eight rows.
+  Skia converts that cycle to straight RGBA for transparent output. Only
+  opaque photographic strips use the Paeth compression probe. Keep strip
+  starts independently decodable, preserve the Adler-32 of the filtered
+  bytes and compare the entire decoded image on odd widths and partial strips.
+  `SHOT_PNG_ADAPTIVE=0` keeps level 1 throughout.
+  A nonzero `RowEncoder::BlockAlignment()` enables parallel
+  `EncodeBlock()` calls with `AppendBlock()` in row order. PNG permits any
+  row boundary. Lossy WebP requires even row starts for its shared chroma
+  planes and uses sequential conversion across slice boundaries. JPEG uses
+  equal intervals of whole 16-row MCU groups, with a possibly shorter final
+  interval. The consumer emits one header and cycles through RST0 to RST7.
+  Small or tiled images, incompatible intervals and `SHOT_JPEG_BLOCKS=0`
+  use the sequential scan. The block borrows its pixmap only until
+  `EncodeBlock()` returns.
+  For single-pass method-2 WebP, the final encode can reuse the prediction
+  modes computed during statistics collection. Check skips and coded
+  macroblocks against the original bitstream.
+  Lossless WebP may reuse the completed raster for its transforms. All
+  readers must have finished before handing it to the encoder. At quality
+  100 the fast matcher verifies the pixels of each proposed reference.
+  Compare decoded pixels when checking changes to either compressed format.
+  Background fills may skip margins only when no effect reads the backdrop.
+  When a whole capture with a backdrop fits the 32 MiB strip budget, use
+  one canvas and keep parallel encoding. On larger pages include the source
+  effect, the transformed blur radius and, for non-axis-aligned filters,
+  the projected height of the layer. Reuse the visible paint offsets for
+  both the clear decision and playback. End the device at the bottom edge so clamped
+  sampling cannot see the unused rows of a reused strip. Test both paths
+  with `SHOT_SINGLE_STRIP=1` and `SHOT_STRIP_RASTER_PIXELS=0` separately.
+  `SHOT_BAND_FILLS=0` disables the restricted fills.
+  A raster filter graph can share intermediate images through its own Skia
+  backend. Its cache dies with that evaluation, including all references to
+  strip surfaces. Keep shared SVG filter branches in the regression set
+  when changing this lifetime.
+  Small resident captures can keep up to 64 PNG or JPEG strips totalling
+  at most 512 KiB, or one complete WebP of at most 256 KiB. Reuse requires
+  matching geometry, format, quality and alpha mode and a SHA-256 digest
+  of the freshly rastered strip or all WebP input planes. Sampling can only
+  reject candidates. The digest covers literal offsets, lengths and data.
+  Every gap must match the previous row byte for byte. Set
+  `SHOT_PNG_HISTORY`, `SHOT_JPEG_HISTORY` or `SHOT_WEBP_HISTORY` to zero
+  to disable reuse for that format.
+  On small resident captures, `SHOT_THUMBNAILS=0` disables reuse of
+  downscaled PNG, JPEG and WebP images. Normally the first observation
+  keeps metadata alone. Limit sources to 64 MiB. Hash the complete source
+  when dimensions and length recur and the previous decode cost at least
+  1 ms per MB. Hash immediately for a reduction of at least 8× per axis producing
+  at most 256 KiB from an encoded source at most 1/32 of decoded N32 size.
+  Keep at most 32 entries and 1 MiB of immutable pixels, prioritizing the
+  decode time saved per byte. Count metadata-only entries against this same
+  budget before deciding which sources to hash on the next capture. A large
+  download still triggers page cleanup, but a small output can use this
+  bounded history. Only a matching digest, image info, decode size and
+  target size can reuse pixels. Do not skip loading or checking file access.
+  Partial, animated and full-size images bypass this path. The first idle
+  purge keeps at most 512 KiB of verified thumbnails taking at least 16 ms
+  each to decode. The subsequent working-set trim and an explicit purge
+  release all thumbnails.
 - Disposing a `LocalFrameView` releases its current paint artifact's records.
   The captured cc display lists retain their own references and can still be
   rastered after page teardown. Do not leave these records alive until GC:
@@ -103,14 +233,16 @@ CLI / --serve / C ABI / Node addon
   idle purge (`PurgeScope::kIdle`) keeps it and the Skia glyph cache;
   re-decoding sixty WOFF2 subsets was 68 ms of a 246 ms first capture after a
   pause. Only an explicit release (`kAll`) clears them.
-- The resident entry points (`--serve`, `EngineService`) render a built-in
-  document once at start (`WarmUp()` in `shot_capture.cc`) so the process's
-  one-time layout, shaping, raster-thread and encoder costs -- 7-15 ms, and
-  not returned by the idle purge -- are paid before the first request rather
-  than by it. The one-shot CLI does not; it would pay them twice. A request
-  submitted before the warm-up finishes waits behind it in the queue. What
-  remains on a first request is per typeface: about a millisecond for each
-  face the page uses that the warm-up did not.
+- The resident entry points (`--serve`, `EngineService`) give a caller 16 ms
+  to submit its first capture. Handling a request cancels the warm-up timer.
+  A worker still waiting for input renders a small page (`WarmUp()` in
+  `shot_capture.cc`) before starting its usual idle purge and trim timers.
+  The one-shot CLI skips the sample page. Keep pipe requests and end of
+  stream on the outer run loop in order, including during a nested page load.
+- Native event loops count both microtasks and end-of-checkpoint callbacks
+  until dequeued or destroyed. An empty count lets the main scheduler skip
+  visiting agents for each isolated SVG. A nonzero count retains the normal
+  traversal, pause rules and reentrancy guard.
 - Encoder settings are chosen for time over bytes: JPEG uses the standard
   Huffman tables (`optimize_coding` off, 5-10% larger files for 35% less
   encode time) and lossy WebP uses libwebp method 2 (3-4% larger than method
@@ -214,7 +346,10 @@ build loop. Read the affected workflow and source action for CI changes.
   silently disable declarations guarded by `NTDDI_VERSION`.
 - ICU, Skia and Perfetto are tracked source slices; their `README.shotium.md`
   files describe the provenance. ICU data is generated from the tracked cast
-  data. Do not reintroduce a separate checkout or patch replay for these trees.
+  data. Static builds use the host Brotli tool to pack and round-trip large
+  ICU tables while generating assembly. The runtime opens those tables on
+  demand. Keep the generated input data in standard ICU format.
+  Do not reintroduce a separate checkout or patch replay for these trees.
   The same holds for the eighteen former DEPS checkouts listed in
   `apps/docs/upstream-sync.md`: they keep only the files an engine build
   reads, and a build that needs another file takes it from upstream at the
@@ -339,6 +474,10 @@ build loop. Read the affected workflow and source action for CI changes.
   resolves DLLs beside the module, macOS uses `@loader_path` and Linux uses
   `$ORIGIN`. The native delivery checks render both the still image and the
   first frame of a sequence on the target platform.
+  The Windows x64 SDK uses libde265's CPU dispatcher. With CMake 3.19 or
+  newer, only the SSE implementation receives the SSE4.1 compiler flag.
+  Older CMake versions use the scalar build. Windows builds optimise the
+  libheif container parser for size independently of the decoder.
 - SemVer prereleases publish all ten npm packages to `next` and create a
   GitHub prerelease. Release benchmarks run for stable versions.
 - `pnpm package:cli` and `pnpm package:c-abi` stage separate empty directories;

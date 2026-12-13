@@ -7,6 +7,7 @@ config("ots_config") {
 }
 
 shot_compatible_static_library("ots") {
+  configs += [ "//build/config/compiler:shot_compact" ]
   sources = [
     "src/include/opentype-sanitiser.h",
     "src/include/ots-memory-stream.h",

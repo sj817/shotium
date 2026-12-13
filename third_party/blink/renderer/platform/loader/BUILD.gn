@@ -18,6 +18,7 @@ make_names("make_platform_loader_generated_delivery_type_names") {
 }
 
 blink_platform_sources("loader") {
+  configs += [ "//build/config/compiler:shot_compact" ]
   sources = [
     "allowed_by_nosniff.cc",
     "allowed_by_nosniff.h",

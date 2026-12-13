@@ -48,6 +48,7 @@ component("color_provider_key") {
 }
 
 component("color") {
+  configs += [ "//build/config/compiler:shot_compact" ]
   sources = [
     "color_metrics.cc",
     "color_mixer.cc",

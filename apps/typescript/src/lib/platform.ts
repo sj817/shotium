@@ -1,7 +1,6 @@
-import {createRequire} from 'node:module';
 import path from 'node:path';
 
-const require = createRequire(import.meta.url);
+import {nodeRequire} from './node.js';
 
 type LinuxLibc = 'glibc'|'musl';
 type ReportLike = {header?: {glibcVersionRuntime?: unknown}};
@@ -40,7 +39,7 @@ function packageDir(): string|null {
   const name = packageName();
   if (!name) return null;
   try {
-    return path.dirname(require.resolve(`${name}/package.json`));
+    return path.dirname(nodeRequire.resolve(`${name}/package.json`));
   } catch {
     return null;
   }

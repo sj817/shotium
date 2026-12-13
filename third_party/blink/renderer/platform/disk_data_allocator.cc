@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "base/compiler_specific.h"
+#include "base/files/memory_mapped_file.h"
 #include "base/logging.h"
 #include "base/synchronization/lock.h"
 #include "base/threading/thread_restrictions.h"
@@ -138,24 +139,54 @@ std::unique_ptr<ReservedChunk> DiskDataAllocator::TryReserveChunk(size_t size) {
 std::unique_ptr<DiskDataMetadata> DiskDataAllocator::Write(
     std::unique_ptr<ReservedChunk> chunk,
     base::span<const uint8_t> data) {
+  return WriteBlocks(std::move(chunk), base::span_from_ref(data));
+}
+
+std::unique_ptr<DiskDataMetadata> DiskDataAllocator::WriteBlocks(
+    std::unique_ptr<ReservedChunk> chunk,
+    base::span<const base::span<const uint8_t>> blocks) {
   std::unique_ptr<DiskDataMetadata> metadata = chunk->Take();
   DCHECK(metadata);
 
-  std::optional<size_t> written =
-      DoWrite(metadata->start_offset(), data.first(metadata->size()));
-
-  if (metadata->size() != written) {
-    Discard(std::move(metadata));
-
-    // Assume that the error is not transient. This can happen if the disk is
-    // full for instance, in which case it is likely better not to try writing
-    // later.
-    base::AutoLock locker(lock_);
-    may_write_ = false;
-    return nullptr;
+  size_t remaining = metadata->size();
+  int64_t offset = metadata->start_offset();
+  for (const auto block : blocks) {
+    const size_t length = std::min(block.size(), remaining);
+    if (DoWrite(offset, block.first(length)) != length) {
+      break;
+    }
+    remaining -= length;
+    if (!remaining) {
+      return metadata;
+    }
+    offset += static_cast<int64_t>(length);
   }
 
-  return metadata;
+  // A partial write must not publish any part of the reservation.
+  Discard(std::move(metadata));
+  // A full disk or similar error is unlikely to clear during this capture.
+  base::AutoLock locker(lock_);
+  may_write_ = false;
+  return nullptr;
+}
+
+std::unique_ptr<base::MemoryMappedFile> DiskDataAllocator::TryMap(
+    const DiskDataMetadata& metadata) {
+  // Like Read(), this is only called after the whole chunk was written.
+  // Other live chunks can move neither its offset nor its end.
+  if (!file_.IsValid()) {
+    return nullptr;
+  }
+  base::ScopedAllowBlocking allow_blocking;
+  base::File file = file_.Duplicate();
+  auto mapping = std::make_unique<base::MemoryMappedFile>();
+  if (!file.IsValid() ||
+      !mapping->Initialize(std::move(file),
+                           {metadata.start_offset(), metadata.size()},
+                           base::MemoryMappedFile::READ_ONLY)) {
+    return nullptr;
+  }
+  return mapping;
 }
 
 void DiskDataAllocator::Read(const DiskDataMetadata& metadata,

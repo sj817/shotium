@@ -265,6 +265,11 @@ class EngineThread : public base::DelegateSimpleThread::Delegate {
   bool cache_active() const { return cache_active_; }
 
  private:
+  void OnStartupIdle() {
+    WarmUp(*runtime_);
+    ArmIdleTimer();
+  }
+
   void ArmIdleTimer() {
     if (!runtime_) {
       return;
@@ -325,9 +330,7 @@ class EngineThread : public base::DelegateSimpleThread::Delegate {
     // What Status() reports, fixed by the time the runtime exists: the cache
     // directory is opened (or found unusable) inside ShotRuntime::Create and
     // nothing changes either answer until teardown. Copied here so that
-    // reading them is not a task on this thread -- a task that would queue
-    // behind the warm-up posted below, and make every start() wait for a
-    // render it was meant to run behind.
+    // status queries do not need a task on this thread.
     cache_dir_ = ShotNetwork::CacheDir().AsUTF8Unsafe();
     cache_active_ = ShotNetwork::CacheActive();
     runtime_->renderer().SetOverlapProbe(base::BindRepeating(
@@ -340,18 +343,11 @@ class EngineThread : public base::DelegateSimpleThread::Delegate {
       base::RunLoop run_loop;
       quit_ = run_loop.QuitClosure();
       task_runner_ = base::SingleThreadTaskRunner::GetCurrentDefault();
-      // Armed before the first request rather than after it, so that an engine
-      // that is started and not immediately used gives back what starting cost it.
-      ArmIdleTimer();
-      // The first thing the loop runs, and behind the signal below rather than
-      // in front of it: a caller who starts the engine and comes back later
-      // finds a process that has rendered once, and one who submits at once
-      // waits for the same work in the queue that it would have paid inside
-      // its own request.
-      task_runner_->PostTask(FROM_HERE,
-                             base::BindOnce(
-                                 [](ShotRuntime* runtime) { WarmUp(*runtime); },
-                                 base::Unretained(runtime_.get())));
+      // The first real request stops this timer. With no requests, warm up
+      // once and then start the usual idle purge and trim sequence.
+      idle_timer_.Start(FROM_HERE, kIdleBeforeWarmUp,
+                        base::BindOnce(&EngineThread::OnStartupIdle,
+                                       base::Unretained(this)));
       // Everything above is what the waiting caller is waiting to see. The
       // signal is the release side of it: nothing here is read by another
       // thread before the wait returns.

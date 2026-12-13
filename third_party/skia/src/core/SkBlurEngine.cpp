@@ -32,6 +32,7 @@
 #include "include/private/SkTo.h"
 #include "src/core/SkArenaAlloc.h"
 #include "src/core/SkBitmapDevice.h"
+#include "src/core/SkCpu.h"
 #include "src/core/SkDevice.h"
 #include "src/core/SkKnownRuntimeEffects.h"
 #include "src/core/SkSpecialImage.h"
@@ -69,7 +70,7 @@ public:
     template <typename T>
     void blur(int srcLeft, int srcRight, int dstRight,
               const T* src, int srcStride,
-              T* dst, int dstStride) {
+              T* dst, int dstStride, int columns = 1) {
         this->startBlur();
 
         auto srcStart = srcLeft - fBorder,
@@ -87,7 +88,7 @@ public:
             // https://drafts.fxtf.org/filter-effects/#FilterPrimitivesOverviewIntro
             int commonEnd = std::min(srcIdx, dstEnd);
             while (dstIdx < commonEnd) {
-                *dstCursor = 0;
+                std::fill_n(dstCursor, columns, T{0});
                 dstCursor += dstStride;
                 SK_PREFETCH(dstCursor);
                 dstIdx++;
@@ -146,6 +147,16 @@ public:
     virtual ~PassMaker() = default;
     virtual Pass* makePass(void* buffer, SkArenaAlloc* alloc) const = 0;
     virtual size_t bufferSizeBytes() const = 0;
+
+    static int ColumnBatch() {
+#if SK_CPU_X86 && defined(__clang__)
+        if (SkCpu::Supports(SkX64::AVX2)) {
+            return 4;
+        }
+#endif
+        return 2;
+    }
+    virtual Pass* makeColumnPass(SkArenaAlloc*) const { return nullptr; }
     int window() const {return fWindow;}
     float sigma() const {return fSigma;}
 
@@ -178,10 +189,15 @@ static sk_sp<SkSpecialImage> eval_blur_passes(PassMaker* makerX, PassMaker* make
 
     SkBitmap dst;
     const SkIPoint dstOrigin = dstBounds.topLeft();
-    if (!dst.tryAllocPixels(src.info().makeWH(dstBounds.width(), dstBounds.height()))) {
+    // Ask the allocator to clear the padding. A separate erase would fill
+    // the whole intermediate again, including every row we are about to blur.
+    if (!dst.tryAllocPixelsFlags(src.info().makeDimensions(dstBounds.size()),
+                                 SkBitmap::kZeroPixels_AllocFlag)) {
         return nullptr;
     }
-    dst.eraseColor(SK_ColorTRANSPARENT);
+    if (dst.isOpaque()) {
+        dst.eraseColor(SK_ColorTRANSPARENT);
+    }
 
     // Basic Plan: The three cases to handle
     // * Horizontal and Vertical - blur horizontally while copying values from the source to
@@ -205,44 +221,38 @@ static sk_sp<SkSpecialImage> eval_blur_passes(PassMaker* makerX, PassMaker* make
             const int lineCount = loopEnd - loopStart;
             const bool parallel =
                     static_cast<int64_t>(lineCount) * dstBounds.width() >= 256 * 256;
-            if (!parallel) {
-                auto srcAddr = reinterpret_cast<T*>(src.getAddr(0, loopStart - srcBounds.top()));
-                auto dstAddr = reinterpret_cast<T*>(dst.getAddr(0, loopStart - dstBounds.top()));
-                auto buffer = alloc->makeBytesAlignedTo(
+            auto run = [&](int begin, int end, SkArenaAlloc* arena) {
+                auto* in = reinterpret_cast<T*>(src.getAddr(0, begin - srcBounds.top()));
+                auto* out = reinterpret_cast<T*>(dst.getAddr(0, begin - dstBounds.top()));
+                const int srcStride = src.rowBytesAsPixels();
+                const int dstStride = dst.rowBytesAsPixels();
+                void* buffer = arena->makeBytesAlignedTo(
                         makerX->bufferSizeBytes(), alignof(skvx::Vec<N, uint32_t>));
-                Pass* pass = makerX->makePass(buffer, alloc);
-                for (int y = loopStart; y < loopEnd; ++y) {
-                    pass->blur<T>(srcBounds.left()  - dstBounds.left(),
-                                  srcBounds.right() - dstBounds.left(),
-                                  dstBounds.width(),
-                                  srcAddr, 1,
-                                  dstAddr, 1);
-                    srcAddr += src.rowBytesAsPixels();
-                    dstAddr += dst.rowBytesAsPixels();
+                Pass* pass = makerX->makePass(buffer, arena);
+                for (int y = begin; y < end; ++y) {
+                    // A repeated row has exactly the same horizontal blur. Only
+                    // read a completed output row from this task, never a peer.
+                    if (y > begin && std::memcmp(in, in - srcStride,
+                                                srcBounds.width() * sizeof(T)) == 0) {
+                        std::memcpy(out, out - dstStride, dstBounds.width() * sizeof(T));
+                    } else {
+                        pass->blur<T>(srcBounds.left()  - dstBounds.left(),
+                                      srcBounds.right() - dstBounds.left(),
+                                      dstBounds.width(), in, 1, out, 1);
+                    }
+                    in += srcStride;
+                    out += dstStride;
                 }
+            };
+            if (!parallel) {
+                run(loopStart, loopEnd, alloc);
             } else {
                 const int taskCount = std::min(4, lineCount);
                 SkTaskGroup tasks;
                 tasks.batch(taskCount, [&](int task) {
-                    const int taskStart = loopStart + lineCount * task / taskCount;
-                    const int taskEnd = loopStart + lineCount * (task + 1) / taskCount;
-                    auto srcAddr = reinterpret_cast<T*>(
-                            src.getAddr(0, taskStart - srcBounds.top()));
-                    auto dstAddr = reinterpret_cast<T*>(
-                            dst.getAddr(0, taskStart - dstBounds.top()));
                     SkSTArenaAlloc<1024> taskAlloc;
-                    auto buffer = taskAlloc.makeBytesAlignedTo(
-                            makerX->bufferSizeBytes(), alignof(skvx::Vec<N, uint32_t>));
-                    Pass* pass = makerX->makePass(buffer, &taskAlloc);
-                    for (int y = taskStart; y < taskEnd; ++y) {
-                        pass->blur<T>(srcBounds.left()  - dstBounds.left(),
-                                      srcBounds.right() - dstBounds.left(),
-                                      dstBounds.width(),
-                                      srcAddr, 1,
-                                      dstAddr, 1);
-                        srcAddr += src.rowBytesAsPixels();
-                        dstAddr += dst.rowBytesAsPixels();
-                    }
+                    run(loopStart + lineCount * task / taskCount,
+                        loopStart + lineCount * (task + 1) / taskCount, &taskAlloc);
                 });
                 tasks.wait();
             }
@@ -269,46 +279,51 @@ static sk_sp<SkSpecialImage> eval_blur_passes(PassMaker* makerX, PassMaker* make
             const int lineCount = loopEnd - loopStart;
             const bool parallel =
                     static_cast<int64_t>(lineCount) * dstBounds.height() >= 256 * 256;
-            if (!parallel) {
-                auto srcAddr = reinterpret_cast<T*>(
-                        src.getAddr(loopStart - srcBounds.left(), 0));
-                auto dstAddr = reinterpret_cast<T*>(
-                        dst.getAddr(loopStart - dstBounds.left(), dstYOffset));
-                auto buffer = alloc->makeBytesAlignedTo(
-                        makerY->bufferSizeBytes(), alignof(skvx::Vec<N, uint32_t>));
-                Pass* pass = makerY->makePass(buffer, alloc);
-                for (int x = loopStart; x < loopEnd; ++x) {
+            auto run = [&](int begin, int end, SkArenaAlloc* arena) {
+                auto* in = reinterpret_cast<T*>(src.getAddr(begin - srcBounds.left(), 0));
+                auto* out = reinterpret_cast<T*>(dst.getAddr(begin - dstBounds.left(), dstYOffset));
+                auto columns = [&](Pass* pass, int count) {
                     pass->blur<T>(srcBounds.top()    - dstBounds.top(),
                                   srcBounds.bottom() - dstBounds.top(),
                                   dstBounds.height(),
-                                  srcAddr, src.rowBytesAsPixels(),
-                                  dstAddr, dst.rowBytesAsPixels());
-                    srcAddr += 1;
-                    dstAddr += 1;
+                                  in, src.rowBytesAsPixels(),
+                                  out, dst.rowBytesAsPixels(), count);
+                    in += count;
+                    out += count;
+                };
+
+                int remaining = end - begin;
+                if constexpr (sizeof(T) == 4) {
+                    const int batch = PassMaker::ColumnBatch();
+                    // Bound the three rings to 24 KiB per worker. Very
+                    // large kernels get less benefit from wider batches.
+                    if (remaining >= batch && makerY->window() <= 128) {
+                        if (Pass* wide = makerY->makeColumnPass(arena)) {
+                            while (remaining >= batch) {
+                                columns(wide, batch);
+                                remaining -= batch;
+                            }
+                        }
+                    }
                 }
+                if (remaining) {
+                    void* buffer = arena->makeBytesAlignedTo(
+                            makerY->bufferSizeBytes(), alignof(skvx::Vec<N, uint32_t>));
+                    Pass* pass = makerY->makePass(buffer, arena);
+                    for (int i = 0; i < remaining; ++i) {
+                        columns(pass, 1);
+                    }
+                }
+            };
+            if (!parallel) {
+                run(loopStart, loopEnd, alloc);
             } else {
                 const int taskCount = std::min(4, lineCount);
                 SkTaskGroup tasks;
                 tasks.batch(taskCount, [&](int task) {
-                    const int taskStart = loopStart + lineCount * task / taskCount;
-                    const int taskEnd = loopStart + lineCount * (task + 1) / taskCount;
-                    auto srcAddr = reinterpret_cast<T*>(
-                            src.getAddr(taskStart - srcBounds.left(), 0));
-                    auto dstAddr = reinterpret_cast<T*>(
-                            dst.getAddr(taskStart - dstBounds.left(), dstYOffset));
                     SkSTArenaAlloc<1024> taskAlloc;
-                    auto buffer = taskAlloc.makeBytesAlignedTo(
-                            makerY->bufferSizeBytes(), alignof(skvx::Vec<N, uint32_t>));
-                    Pass* pass = makerY->makePass(buffer, &taskAlloc);
-                    for (int x = taskStart; x < taskEnd; ++x) {
-                        pass->blur<T>(srcBounds.top()    - dstBounds.top(),
-                                      srcBounds.bottom() - dstBounds.top(),
-                                      dstBounds.height(),
-                                      srcAddr, src.rowBytesAsPixels(),
-                                      dstAddr, dst.rowBytesAsPixels());
-                        srcAddr += 1;
-                        dstAddr += 1;
-                    }
+                    run(loopStart + lineCount * task / taskCount,
+                        loopStart + lineCount * (task + 1) / taskCount, &taskAlloc);
                 });
                 tasks.wait();
             }
@@ -439,7 +454,10 @@ private:
 
 // Implement a scanline processor that uses a three-box filter to approximate a Gaussian blur.
 // The ThreeBoxApproxPass is limit to processing sigmas < 135.
+template <int N = 4>
 class ThreeBoxApproxPass final : public Pass {
+    using Sum = skvx::Vec<N, uint32_t>;
+
 public:
     // NB 136 is the largest sigma that will not cause a buffer full of 255 mask values to overflow
     // using the Gauss filter. It also limits the size of buffers used hold intermediate values.
@@ -467,6 +485,26 @@ public:
                 return ThreeBoxApproxPass::Make(this->window(), buffer, alloc);
             }
 
+#if SK_CPU_LSX_LEVEL < SK_CPU_LSX_LEVEL_LSX
+            Pass* makeColumnPass(SkArenaAlloc* arena) const override {
+                // Each column has independent sums. Read adjacent pixels together
+                // to reuse cache lines without transposing or copying the image.
+                auto make = [&]<int Batch>() -> Pass* {
+                    using Columns = ThreeBoxApproxPass<4 * Batch>;
+                    void* storage = arena->makeBytesAlignedTo(
+                            this->bufferSizeBytes() * Batch,
+                            alignof(skvx::Vec<4 * Batch, uint32_t>));
+                    return Columns::Make(this->window(), storage, arena);
+                };
+#if SK_CPU_X86 && defined(__clang__)
+                if (PassMaker::ColumnBatch() == 4) {
+                    return make.template operator()<4>();
+                }
+#endif
+                return make.template operator()<2>();
+            }
+#endif
+
             size_t bufferSizeBytes() const override {
                 int window = this->window();
                 size_t onePassSize = window - 1;
@@ -478,7 +516,7 @@ public:
                 //    cccCccc
                 //       D
                 size_t bufferCount = (window & 1) == 1 ? 3 * onePassSize : 3 * onePassSize + 1;
-                return bufferCount * sizeof(skvx::Vec<4, uint32_t>);
+                return bufferCount * sizeof(Sum);
             }
         };
 
@@ -488,12 +526,12 @@ public:
     static ThreeBoxApproxPass* Make(int window, void* buffers, SkArenaAlloc* alloc) {
         // We don't need to store the trailing edge pixel in the buffer;
         int passSize = window - 1;
-        skvx::Vec<4, uint32_t>* buffer0 = static_cast<skvx::Vec<4, uint32_t>*>(buffers);
-        skvx::Vec<4, uint32_t>* buffer1 = buffer0 + passSize;
-        skvx::Vec<4, uint32_t>* buffer2 = buffer1 + passSize;
+        Sum* buffer0 = static_cast<Sum*>(buffers);
+        Sum* buffer1 = buffer0 + passSize;
+        Sum* buffer2 = buffer1 + passSize;
         // If the window is odd just one buffer is needed, but if it's even, then there is one
         // more element on that pass.
-        skvx::Vec<4, uint32_t>* buffersEnd = buffer2 + ((window & 1) ? passSize : passSize + 1);
+        Sum* buffersEnd = buffer2 + ((window & 1) ? passSize : passSize + 1);
 
         // Calculating the border is tricky. The border is the distance in pixels between the first
         // dst pixel and the first src pixel (or the last src pixel and the last dst pixel).
@@ -549,12 +587,8 @@ public:
                                                buffersEnd, border, divisor);
     }
 
-    ThreeBoxApproxPass(skvx::Vec<4, uint32_t>* buffer0,
-              skvx::Vec<4, uint32_t>* buffer1,
-              skvx::Vec<4, uint32_t>* buffer2,
-              skvx::Vec<4, uint32_t>* buffersEnd,
-              int border,
-              int divisor)
+    ThreeBoxApproxPass(Sum* buffer0, Sum* buffer1, Sum* buffer2, Sum* buffersEnd,
+                       int border, int divisor)
         : Pass{border}
         , fBuffer0{buffer0}
         , fBuffer1{buffer1}
@@ -563,13 +597,23 @@ public:
         , fDivider(divisor) {}
 
 private:
+    // The divider uses a four-channel multiply-high on each pixel. Keep
+    // the very same integer rounding for every group of adjacent columns.
+    template <int Lanes>
+    skvx::Vec<Lanes, uint32_t> divide(const skvx::Vec<Lanes, uint32_t>& v) const {
+        if constexpr (Lanes == 4) {
+            return fDivider.divide(v);
+        } else {
+            return skvx::join(this->divide(v.lo), this->divide(v.hi));
+        }
+    }
+
     void startBlur() override {
-        skvx::Vec<4, uint32_t> zero = {0u, 0u, 0u, 0u};
+        Sum zero(0u);
         zero.store(fSum0);
         zero.store(fSum1);
-        auto half = fDivider.half();
-        skvx::Vec<4, uint32_t>{half, half, half, half}.store(fSum2);
-        sk_bzero(fBuffer0, (fBuffersEnd - fBuffer0) * sizeof(skvx::Vec<4, uint32_t>));
+        Sum(fDivider.half()).store(fSum2);
+        sk_bzero(fBuffer0, (fBuffersEnd - fBuffer0) * sizeof(Sum));
 
         fBuffer0Cursor = fBuffer0;
         fBuffer1Cursor = fBuffer1;
@@ -616,13 +660,36 @@ private:
     //    buffer0[i] = leading edge
     void blurSegment(
             int n, const void* src, int srcStride, void* dst, int dstStride) override {
+#if SK_CPU_X86 && defined(__clang__)
+        // Sixteen lanes are only constructed on an AVX2 host. The
+        // four-lane horizontal scan benefits from the wider multiply too.
+        if constexpr (N == 16) {
+            return this->blurAVX2(n, src, srcStride, dst, dstStride);
+        } else if constexpr (N == 4) {
+            if (SkCpu::Supports(SkX64::AVX2)) {
+                return this->blurAVX2(n, src, srcStride, dst, dstStride);
+            }
+        }
+#endif
+        this->blurImpl(n, src, srcStride, dst, dstStride);
+    }
+
+#if SK_CPU_X86 && defined(__clang__)
+    __attribute__((target("avx2")))
+    void blurAVX2(int n, const void* src, int srcStride, void* dst, int dstStride) {
+        this->blurImpl(n, src, srcStride, dst, dstStride);
+    }
+#endif
+
+    SK_ALWAYS_INLINE void blurImpl(
+            int n, const void* src, int srcStride, void* dst, int dstStride) {
         const uint32_t* src32 = reinterpret_cast<const uint32_t*>(src);
         uint32_t* dst32 = reinterpret_cast<uint32_t*>(dst);
 #if SK_CPU_LSX_LEVEL >= SK_CPU_LSX_LEVEL_LSX
-        skvx::Vec<4, uint32_t>* buffer0Cursor = fBuffer0Cursor;
-        skvx::Vec<4, uint32_t>* buffer1Cursor = fBuffer1Cursor;
-        skvx::Vec<4, uint32_t>* buffer2Cursor = fBuffer2Cursor;
-        v4u32 sum0 = __lsx_vld(fSum0, 0); // same as skvx::Vec<4, uint32_t>::Load(fSum0);
+        Sum* buffer0Cursor = fBuffer0Cursor;
+        Sum* buffer1Cursor = fBuffer1Cursor;
+        Sum* buffer2Cursor = fBuffer2Cursor;
+        v4u32 sum0 = __lsx_vld(fSum0, 0); // same as Sum::Load(fSum0);
         v4u32 sum1 = __lsx_vld(fSum1, 0);
         v4u32 sum2 = __lsx_vld(fSum2, 0);
 
@@ -692,20 +759,20 @@ private:
         __lsx_vst(sum1, fSum1, 0);
         __lsx_vst(sum2, fSum2, 0);
 #else
-        skvx::Vec<4, uint32_t>* buffer0Cursor = fBuffer0Cursor;
-        skvx::Vec<4, uint32_t>* buffer1Cursor = fBuffer1Cursor;
-        skvx::Vec<4, uint32_t>* buffer2Cursor = fBuffer2Cursor;
-        skvx::Vec<4, uint32_t> sum0 = skvx::Vec<4, uint32_t>::Load(fSum0);
-        skvx::Vec<4, uint32_t> sum1 = skvx::Vec<4, uint32_t>::Load(fSum1);
-        skvx::Vec<4, uint32_t> sum2 = skvx::Vec<4, uint32_t>::Load(fSum2);
+        Sum* buffer0Cursor = fBuffer0Cursor;
+        Sum* buffer1Cursor = fBuffer1Cursor;
+        Sum* buffer2Cursor = fBuffer2Cursor;
+        Sum sum0 = Sum::Load(fSum0);
+        Sum sum1 = Sum::Load(fSum1);
+        Sum sum2 = Sum::Load(fSum2);
 
         // Given an expanded input pixel, move the window ahead using the leadingEdge value.
-        auto processValue = [&](const skvx::Vec<4, uint32_t>& leadingEdge) {
+        auto processValue = [&](const Sum& leadingEdge) {
             sum0 += leadingEdge;
             sum1 += sum0;
             sum2 += sum1;
 
-            skvx::Vec<4, uint32_t> blurred = fDivider.divide(sum2);
+            Sum blurred = this->divide(sum2);
 
             sum2 -= *buffer2Cursor;
             *buffer2Cursor = sum1;
@@ -721,7 +788,7 @@ private:
         };
 
         auto loadEdge = [&](const uint32_t* srcCursor) {
-            return skvx::cast<uint32_t>(skvx::Vec<4, uint8_t>::Load(srcCursor));
+            return skvx::cast<uint32_t>(skvx::Vec<N, uint8_t>::Load(srcCursor));
         };
 
         if (!src32 && !dst32) {
@@ -757,19 +824,19 @@ private:
 #endif
     }
 
-    skvx::Vec<4, uint32_t>* const fBuffer0;
-    skvx::Vec<4, uint32_t>* const fBuffer1;
-    skvx::Vec<4, uint32_t>* const fBuffer2;
-    skvx::Vec<4, uint32_t>* const fBuffersEnd;
+    Sum* const fBuffer0;
+    Sum* const fBuffer1;
+    Sum* const fBuffer2;
+    Sum* const fBuffersEnd;
     const skvx::ScaledDividerU32 fDivider;
 
     // blur state
-    char fSum0[sizeof(skvx::Vec<4, uint32_t>)];
-    char fSum1[sizeof(skvx::Vec<4, uint32_t>)];
-    char fSum2[sizeof(skvx::Vec<4, uint32_t>)];
-    skvx::Vec<4, uint32_t>* fBuffer0Cursor;
-    skvx::Vec<4, uint32_t>* fBuffer1Cursor;
-    skvx::Vec<4, uint32_t>* fBuffer2Cursor;
+    char fSum0[sizeof(Sum)];
+    char fSum1[sizeof(Sum)];
+    char fSum2[sizeof(Sum)];
+    Sum* fBuffer0Cursor;
+    Sum* fBuffer1Cursor;
+    Sum* fBuffer2Cursor;
 };
 
 // Implement a scanline processor that uses a two-box filter to approximate a Tent filter.
@@ -1314,7 +1381,7 @@ public:
                 return maker;
             }
 #endif //SK_AVOID_SLOW_RASTER_PIPELINE_BLURS
-            if (PassMaker* maker = ThreeBoxApproxPass::MakeMaker(sigma, &alloc)) {
+            if (PassMaker* maker = ThreeBoxApproxPass<>::MakeMaker(sigma, &alloc)) {
                 return maker;
             }
             if (PassMaker* maker = TentPass::MakeMaker(sigma, &alloc)) {

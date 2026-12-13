@@ -58,6 +58,7 @@ extern "C" {
 #include <string.h>
 
 #include "jpeglib.h"
+#include "jrows.h"
 }
 
 #if defined(ARCH_CPU_BIG_ENDIAN)
@@ -555,6 +556,31 @@ class JPEGImageReader final {
         info_.enable_1pass_quant = false;
         info_.quantize_colors = false;
         info_.colormap = nullptr;
+
+#if defined(TURBO_JPEG_RGB_SWIZZLE)
+        // No intermediate frame has been published. A complete, contiguous
+        // JPEG can supply the final coefficients one group of MCUs at a time.
+        if (info_.buffered_image && info_.progressive_mode &&
+            !info_.restart_interval && decoder_->IsAllDataReceived() &&
+            !decoder_->HasImagePlanes() && turboSwizzled(info_.out_color_space) &&
+            static_cast<uint64_t>(info_.image_width) * info_.image_height >=
+                256u * 1024) {
+          auto bytes = data_->GetSomeData(0);
+          if (bytes.size() == data_->size() &&
+              decoder_->TryDecodeProgressiveRows(bytes)) {
+            state_ = kJpegDone;
+            if (info_.jpeg_color_space != JCS_GRAYSCALE) {
+              static constexpr char kType[] = "Jpeg";
+              ImageDecoder::UpdateBppHistogram<kType>(decoder_->Size(), data_->size());
+            }
+            decoder_->Complete();
+            return true;
+          }
+          if (decoder_->Failed()) {
+            return false;
+          }
+        }
+#endif
 
         // Make a one-row-high sample array that will go away when done with
         // image. Always make it big enough to hold one RGBA row. Since this
@@ -1191,11 +1217,7 @@ static bool OutputRawData(JPEGImageReader* reader, ImagePlanes* image_planes) {
   return true;
 }
 
-bool JPEGImageDecoder::OutputScanlines() {
-  if (HasImagePlanes()) {
-    return OutputRawData(reader_.get(), image_planes_.get());
-  }
-
+bool JPEGImageDecoder::EnsureFrame(bool clear) {
   if (frame_buffer_cache_.empty()) {
     return false;
   }
@@ -1215,7 +1237,9 @@ bool JPEGImageDecoder::OutputScanlines() {
       return SetFailed();
     }
 
-    buffer.ZeroFillPixelData();
+    if (clear) {
+      buffer.ZeroFillPixelData();
+    }
     // The buffer is transparent outside the decoded area while the image is
     // loading. The image will be marked fully opaque in Complete().
     buffer.SetStatus(ImageFrame::kFramePartial);
@@ -1224,7 +1248,44 @@ bool JPEGImageDecoder::OutputScanlines() {
     // For JPEGs, the frame always fills the entire image.
     buffer.SetOriginalFrameRect(gfx::Rect(Size()));
   }
+  return true;
+}
 
+bool JPEGImageDecoder::TryDecodeProgressiveRows(
+    base::span<const uint8_t> bytes) {
+  if (frame_buffer_cache_.empty() ||
+      frame_buffer_cache_[0].GetStatus() != ImageFrame::kFrameEmpty ||
+      !EnsureFrame(/*clear=*/false)) {
+    return false;
+  }
+  jpeg_decompress_struct* info = reader_->Info();
+  ImageFrame& buffer = frame_buffer_cache_[0];
+  if (!ShotJpegReadProgressive(bytes.data(), bytes.size(), info,
+                               reinterpret_cast_ptr<unsigned char*>(
+                                   buffer.GetAddr(0, 0)),
+                               buffer.Bitmap().rowBytes())) {
+    // The untouched reader will do the normal decode, including the usual
+    // recovery for partial or damaged files. Clear any tentative output.
+    buffer.ZeroFillPixelData();
+    return false;
+  }
+  for (JDIMENSION y = 0; y < info->output_height; ++y) {
+    DoDecodeTimeColorTransformIfNeeded(
+        buffer, SkIRect::MakeXYWH(0, y, info->output_width, 1));
+  }
+  buffer.SetPixelsChanged(true);
+  return true;
+}
+
+bool JPEGImageDecoder::OutputScanlines() {
+  if (HasImagePlanes()) {
+    return OutputRawData(reader_.get(), image_planes_.get());
+  }
+  if (!EnsureFrame(/*clear=*/true)) {
+    return false;
+  }
+  jpeg_decompress_struct* info = reader_->Info();
+  ImageFrame& buffer = frame_buffer_cache_[0];
 #if defined(TURBO_JPEG_RGB_SWIZZLE)
   if (turboSwizzled(info->out_color_space)) {
     while (info->output_scanline < info->output_height) {

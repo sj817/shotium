@@ -93,17 +93,25 @@ void DisplayItemList::Raster(
 
 void DisplayItemList::Raster(SkCanvas* canvas,
                              const PlaybackParams& params) const {
+  RasterWithOffsets(canvas, params, OffsetsOfOpsToRaster(canvas));
+}
+
+void DisplayItemList::RasterWithOffsets(
+    SkCanvas* canvas,
+    const PlaybackParams& params,
+    const std::vector<size_t>& offsets) const {
 #if DCHECK_IS_ON()
   DCHECK(IsFinalized());
 #endif
 
-  TRACE_EVENT_BEGIN("cc", "DisplayItemList::Raster", "total_op_count",
-                    TotalOpCount());
-  std::vector<size_t> offsets = OffsetsOfOpsToRaster(canvas);
   if (offsets.empty()) {
     return;
   }
-  paint_op_buffer_.Playback(canvas, params, /*local_ctm=*/true, &offsets);
+  TRACE_EVENT_BEGIN("cc", "DisplayItemList::Raster", "total_op_count",
+                    TotalOpCount());
+  paint_op_buffer_.Playback(
+      canvas, params, /*local_ctm=*/true,
+      offsets.size() == paint_op_buffer_.size() ? nullptr : &offsets);
 
   bool trace_enabled = false;
   TRACE_EVENT_CATEGORY_GROUP_ENABLED("cc", &trace_enabled);

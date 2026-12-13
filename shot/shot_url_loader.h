@@ -7,12 +7,35 @@
 
 #include <memory>
 #include <string>
+#include <utility>
+
+#include "base/containers/circular_deque.h"
+#include "base/functional/callback.h"
+#include "base/memory/ref_counted.h"
 
 #include "shot/shot_fetch.h"
 #include "third_party/blink/renderer/platform/loader/fetch/url_loader/url_loader.h"
 #include "url/gurl.h"
 
 namespace shot {
+
+struct LocalFile;
+
+// Per frame. Deliver in request order and read at most one file ahead
+// while Blink consumes the previous body. Cancellation drops the reply.
+class LocalFileQueue : public base::RefCounted<LocalFileQueue> {
+ public:
+  using Reply = base::OnceCallback<void(std::unique_ptr<LocalFile>)>;
+  LocalFileQueue();
+  void Push(const GURL& url, Reply reply);
+
+ private:
+  friend class base::RefCounted<LocalFileQueue>;
+  ~LocalFileQueue();
+  void ReadFirst();
+  void Deliver(std::unique_ptr<LocalFile> file);
+  base::circular_deque<std::pair<GURL, Reply>> requests_;
+};
 
 // Loads the subresources a document references: file: off the disk, http: and
 // https: off the network.
@@ -35,7 +58,7 @@ namespace shot {
 // base class already does the right nothing.
 class ShotURLLoader : public blink::URLLoader {
  public:
-  ShotURLLoader();
+  explicit ShotURLLoader(scoped_refptr<LocalFileQueue> files);
   ShotURLLoader(const ShotURLLoader&) = delete;
   ShotURLLoader& operator=(const ShotURLLoader&) = delete;
   ~ShotURLLoader() override;
@@ -65,20 +88,12 @@ class ShotURLLoader : public blink::URLLoader {
       override;
 
  private:
-  // Reads a file: URL and delivers it. Posted rather than called inline: the
-  // client is not prepared to be called back before LoadAsynchronously returns,
-  // because ResourceLoader sets up its state after asking for the load.
-  void DeliverFile(const GURL& url, blink::URLLoaderClient* client);
+  void DeliverFile(blink::URLLoaderClient* client,
+                   std::unique_ptr<LocalFile> file);
   // The other half, once ShotFetch has the bytes.
   void OnFetched(blink::URLLoaderClient* client, FetchResult result);
-  // Common tail: hands the client the response, the body and the finish, in
-  // that order and synchronously. `charge` is what those bytes cost against
-  // the fetch budget, which this loader takes over for as long as it holds
-  // them; a file: body cost nothing and passes an empty one.
-  void DeliverBody(blink::URLLoaderClient* client,
-                   const blink::WebURLResponse& response,
-                   std::string contents,
-                   FetchCharge charge);
+
+  scoped_refptr<LocalFileQueue> files_;
 
   // Alive for the length of a network load; destroying it cancels the request.
   std::unique_ptr<ShotFetch> fetch_;

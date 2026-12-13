@@ -3,9 +3,19 @@
 # found in the LICENSE file.
 
 import("//build/config/avx512.gni")
+import("//build/config/shot_build.gni")
+
+# Some features change the virtual interface. Pass the same selection to
+# simdutf.cpp and to all consumers, including through public_deps.
+config("shot_features") {
+  if (is_shot_build) {
+    defines = [ "SIMDUTF_SHOT_SUBSET" ]
+  }
+}
 
 source_set("header") {
   sources = [ "simdutf.h" ]
+  public_configs = [ ":shot_features" ]
 }
 
 source_set("simdutf") {
@@ -35,4 +45,5 @@ source_set("simdutf") {
     configs -= [ "//build/config/compiler:default_optimization" ]
     configs += [ "//build/config/compiler:optimize_speed" ]
   }
+  configs += [ "//build/config/compiler:shot_compact" ]
 }

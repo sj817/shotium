@@ -156,7 +156,7 @@ Vector<Vector<char>> SegmentedBuffer::TakeData() && {
   Vector<Vector<char>> result;
   result.ReserveInitialCapacity(segments_.size());
   for (auto& segment : segments_) {
-    result.push_back(std::move(segment.data()));
+    result.push_back(std::move(segment).TakeData());
   }
   Clear();
   return result;

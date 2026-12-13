@@ -27,6 +27,8 @@
 #define THIRD_PARTY_BLINK_RENDERER_CORE_DOM_DECODED_DATA_DOCUMENT_PARSER_H_
 
 #include <memory>
+#include <string>
+
 #include "third_party/blink/renderer/core/core_export.h"
 #include "third_party/blink/renderer/core/dom/document_parser.h"
 
@@ -41,6 +43,7 @@ class CORE_EXPORT DecodedDataDocumentParser : public DocumentParser {
 
   // The below functions are used by DocumentWriter (the loader).
   void AppendBytes(base::span<const uint8_t> bytes) override;
+  void AppendOwnedHTML(std::string bytes);
   virtual void Flush();
   bool NeedsDecoder() const final { return needs_decoder_; }
   void SetDecoder(std::unique_ptr<TextResourceDecoder>) override;
@@ -52,6 +55,7 @@ class CORE_EXPORT DecodedDataDocumentParser : public DocumentParser {
   ~DecodedDataDocumentParser() override;
 
  private:
+  String DecodeBytes(base::span<const uint8_t> bytes);
   void MaybeEmitMetaCharsetTraceEvent();
   void UpdateDocument(const String& decoded_data);
 

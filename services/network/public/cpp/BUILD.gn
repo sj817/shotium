@@ -53,6 +53,7 @@ component("crash_keys") {
 }
 
 component("cpp") {
+  configs += [ "//build/config/compiler:shot_compact" ]
   output_name = "network_cpp"
 
   # Each defines an anonymous-namespace kHeaderName, as do its siblings.

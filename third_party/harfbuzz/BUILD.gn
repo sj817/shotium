@@ -562,6 +562,7 @@ if (use_system_harfbuzz) {
     if (!is_debug) {
       configs -= [ "//build/config/compiler:default_optimization" ]
       configs += [ "//build/config/compiler:optimize_speed" ]
+      configs += [ "//build/config/compiler:shot_balanced" ]
     }
 
     public_configs = [ ":harfbuzz_config" ]

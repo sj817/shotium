@@ -30,7 +30,7 @@ extern "C" {
 // -----------------------------------------------------------------------------
 // PixOrCopy
 
-enum Mode { kLiteral, kCacheIdx, kCopy, kNone };
+enum Mode { kLiteral, kCacheIdx, kCopy, kNone, kLiteralRun };
 
 typedef struct {
   // mode as uint8_t to make the memory layout to be exactly 8 bytes.
@@ -172,6 +172,9 @@ struct VP8LBackwardRefs {
   PixOrCopyBlock** tail;        // for list recycling
   PixOrCopyBlock* free_blocks;  // free-list
   PixOrCopyBlock* last_block;   // used for adding new refs (internal)
+  // The fast stream borrows transformed pixels through histogram collection
+  // and writing. Literal runs store an index and count in that raster.
+  const uint32_t* literals;
 };
 
 // Initialize the object. 'block_size' is the common block size to store
@@ -187,6 +190,7 @@ typedef struct {
   // private:
   PixOrCopyBlock* cur_block;  // current block in the refs list
   const PixOrCopy* last_pos;  // sentinel for switching to next block
+  uint32_t run_offset;
 } VP8LRefsCursor;
 
 // Returns a cursor positioned at the beginning of the references list.
@@ -202,6 +206,40 @@ static WEBP_INLINE void VP8LRefsCursorNext(VP8LRefsCursor* const c) {
   assert(c != NULL);
   assert(VP8LRefsCursorOk(c));
   if (++c->cur_pos == c->last_pos) VP8LRefsCursorNextBlock(c);
+}
+
+// Literal spans contain consecutive transformed pixels. Split at rows and
+// histogram tiles so a span always uses one set of Huffman codes. Copy tokens
+// retain their full length and belong to the tile containing their origin.
+static WEBP_INLINE PixOrCopy VP8LRefsCursorReadTile(
+    VP8LRefsCursor* c, int x, int width, int histo_bits) {
+  PixOrCopy v = *c->cur_pos;
+  if (v.mode == kLiteralRun) {
+    uint32_t count = (uint32_t)(width - x);
+    assert(c->run_offset < v.len);
+    if (histo_bits > 0) {
+      const uint32_t tile = 1u << histo_bits;
+      const uint32_t limit = tile - ((uint32_t)x & (tile - 1));
+      if (limit < count) count = limit;
+    }
+    v.argb_or_distance += c->run_offset;
+    v.len = (uint16_t)(v.len - c->run_offset);
+    if (v.len > count) {
+      v.len = (uint16_t)count;
+      c->run_offset += count;
+      return v;
+    }
+    c->run_offset = 0;
+  }
+  VP8LRefsCursorNext(c);
+  return v;
+}
+
+static WEBP_INLINE const uint32_t* VP8LLiterals(
+    const VP8LBackwardRefs* refs, const PixOrCopy* token) {
+  if (PixOrCopyIsLiteral(token)) return &token->argb_or_distance;
+  assert(token->mode == kLiteralRun && refs->literals != NULL);
+  return refs->literals + token->argb_or_distance;
 }
 
 // -----------------------------------------------------------------------------

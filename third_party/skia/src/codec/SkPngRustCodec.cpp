@@ -717,6 +717,17 @@ SkCodec::Result SkPngRustCodec::startDecoding(const SkImageInfo& dstInfo,
             return kErrorInInput;
         }
 
+        // In scanline mode the caller will provide the storage one batch
+        // at a time. Never form a span larger than the actual allocation.
+        if (!pixels) {
+            if (fReader->interlaced() || frame->getBlend() == SkCodecAnimation::Blend::kSrcOver ||
+                xByteOffsetFrame || yByteOffsetFrame || frameHeight != imageHeight ||
+                rowSize != rowBytes) {
+                return kUnimplemented;
+            }
+            return kSuccess;
+        }
+
         decodingDst.fDst = SkSpan(static_cast<uint8_t*>(pixels), imageSize)
                                 .subspan(xByteOffsetFrame)
                                 .subspan(yByteOffsetFrame);
@@ -1131,6 +1142,64 @@ SkCodec::Result SkPngRustCodec::onGetPixels(const SkImageInfo& dstInfo,
         result = this->incrementalDecodeXForm(decodingState, rowsDecoded);
     }
     return result;
+}
+
+SkCodec::Result SkPngRustCodec::onStartScanlineDecode(const SkImageInfo& info,
+                                                       const Options& options) {
+    // Only complete, independent rows. Adam7 and animations may revisit
+    // pixels. A single full-size APNG frame is a static image too.
+    if (options.fSubset || fReader->interlaced() || this->isAnimated() != IsAnimated::kNo ||
+        info.colorType() != kN32_SkColorType || info.dimensions() != this->dimensions()) {
+        return kUnimplemented;
+    }
+    return this->onStartIncrementalDecode(info, nullptr, info.minRowBytes(), options);
+}
+
+int SkPngRustCodec::onGetScanlines(void* dst, int count, size_t rowBytes) {
+    if (!fIncrementalDecodingState || !dst || count <= 0 ||
+        rowBytes < this->dstInfo().minRowBytes()) {
+        return 0;
+    }
+    auto& state = *fIncrementalDecodingState;
+    const int fed = state.fRowsWrittenToOutput;
+    const int remaining = this->dstInfo().height() - fed;
+    if (count > remaining) {
+        return 0;
+    }
+    SkSafeMath safe;
+    const size_t size = safe.add(safe.mul(rowBytes, static_cast<size_t>(count - 1)),
+                                 this->dstInfo().minRowBytes());
+    if (!safe.ok()) {
+        return 0;
+    }
+    state.fDecodingDstInfo.fDst = SkSpan(static_cast<uint8_t*>(dst), size);
+    state.fDecodingDstInfo.fDstRowStride = rowBytes;
+
+    // For a non-final batch, the incremental decoder must stop exactly
+    // on its boundary. For the last batch, consume and validate the end
+    // of the stream as well. Never accept truncated pixels as a full row.
+    const int limit = this->incrementalRowLimit();
+    this->setIncrementalRowLimit(count == remaining ? 0 : count);
+    int rows = 0;
+    const Result result = this->onIncrementalDecode(&rows);
+    this->setIncrementalRowLimit(limit);
+    if (count == remaining ? result == kSuccess
+                           : result == kIncompleteInput && rows == fed + count) {
+        return count;
+    }
+    fIncrementalDecodingState.reset();
+    return 0;
+}
+
+bool SkPngRustCodec::onSkipScanlines(int count) {
+    const size_t stride = this->dstInfo().minRowBytes();
+    std::vector<uint8_t> row(stride);
+    for (int i = 0; i < count; ++i) {
+        if (this->onGetScanlines(row.data(), 1, stride) != 1) {
+            return false;
+        }
+    }
+    return true;
 }
 
 SkCodec::Result SkPngRustCodec::onStartIncrementalDecode(const SkImageInfo& dstInfo,

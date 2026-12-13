@@ -144,10 +144,20 @@ void VP8IteratorImport(VP8EncIterator* const it, uint8_t* const tmp_32) {
   const int uv_w = (w + 1) >> 1;
   const int uv_h = (h + 1) >> 1;
 
-  ImportBlock(ysrc, pic->y_stride, it->yuv_in + Y_OFF_ENC, w, h, 16);
-  ImportBlock(usrc, pic->uv_stride, it->yuv_in + U_OFF_ENC, uv_w, uv_h, 8);
-  ImportBlock(vsrc, pic->uv_stride, it->yuv_in + V_OFF_ENC, uv_w, uv_h, 8);
-
+  // Fixed-length copies for interior macroblocks. ImportBlock pads edges.
+  if (w == 16 && h == 16) {
+    for (int i = 0; i < 16; ++i) {
+      memcpy(it->yuv_in + Y_OFF_ENC + i * BPS, ysrc + i * pic->y_stride, 16);
+    }
+    for (int i = 0; i < 8; ++i) {
+      memcpy(it->yuv_in + U_OFF_ENC + i * BPS, usrc + i * pic->uv_stride, 8);
+      memcpy(it->yuv_in + V_OFF_ENC + i * BPS, vsrc + i * pic->uv_stride, 8);
+    }
+  } else {
+    ImportBlock(ysrc, pic->y_stride, it->yuv_in + Y_OFF_ENC, w, h, 16);
+    ImportBlock(usrc, pic->uv_stride, it->yuv_in + U_OFF_ENC, uv_w, uv_h, 8);
+    ImportBlock(vsrc, pic->uv_stride, it->yuv_in + V_OFF_ENC, uv_w, uv_h, 8);
+  }
   if (tmp_32 == NULL) return;
 
   // Import source (uncompressed) samples into boundary.

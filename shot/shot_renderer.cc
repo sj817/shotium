@@ -48,7 +48,6 @@
 #include "shot/shot_profile.h"
 #include "shot/shot_url_loader.h"
 #include "skia/ext/legacy_display_globals.h"
-#include "third_party/blink/public/common/page/color_provider_color_maps.h"
 #include "third_party/blink/public/common/tokens/tokens.h"
 #include "third_party/blink/public/common/web_preferences/web_preferences.h"
 #include "third_party/blink/public/mojom/frame/frame.mojom-blink.h"
@@ -93,7 +92,6 @@
 #include "third_party/blink/renderer/platform/disk_data_allocator.h"
 #include "third_party/blink/renderer/platform/graphics/parkable_image_manager.h"
 #include "third_party/blink/renderer/platform/wtf/allocator/partitions.h"
-#include "third_party/blink/renderer/platform/wtf/shared_buffer.h"
 #include "third_party/blink/renderer/platform/wtf/text/atomic_string.h"
 #include "third_party/icu/source/common/unicode/uscript.h"
 #include "third_party/skia/include/core/SkGraphics.h"
@@ -195,8 +193,21 @@ class ShotRenderer::ChromeClient final : public blink::EmptyChromeClient {
 // only non-//content consumers are tests; shot is the other kind.
 class ShotRenderer::FrameClient final : public blink::EmptyLocalFrameClient {
  public:
+  explicit FrameClient(const RenderInput& input) {
+    if (input.mime_type.empty() || input.mime_type == "text/html") {
+      html_url_.emplace(input.url);
+    }
+  }
+
+  const blink::KURL* InitialSynchronousHTMLURL() const override {
+    return html_url_ ? &*html_url_ : nullptr;
+  }
+
   std::unique_ptr<blink::URLLoader> CreateURLLoaderForTesting() override {
-    return std::make_unique<ShotURLLoader>();
+    if (!files_) {
+      files_ = base::MakeRefCounted<LocalFileQueue>();
+    }
+    return std::make_unique<ShotURLLoader>(files_);
   }
 
   // What the document reports as navigator.userAgent, and what //net puts on
@@ -241,6 +252,10 @@ class ShotRenderer::FrameClient final : public blink::EmptyLocalFrameClient {
       capture->NotifyProgress();
     }
   }
+
+ private:
+  std::optional<blink::KURL> html_url_;
+  scoped_refptr<LocalFileQueue> files_;
 };
 
 namespace {
@@ -394,7 +409,8 @@ void ApplyFontMap(const blink::web_pref::ScriptFontFamilyMap& map,
 // come from a default-constructed web_pref::WebPreferences -- Chrome's own
 // struct, in this tree -- rather than from numbers written out here.
 void ApplyChromeWebPreferences(blink::Settings& settings) {
-  const blink::web_pref::WebPreferences prefs;
+  static const base::NoDestructor<blink::web_pref::WebPreferences> defaults;
+  const auto& prefs = *defaults;
 
   ApplyFontMap(prefs.standard_font_family_map,
                &blink::GenericFontFamilySettings::UpdateStandard, settings);
@@ -446,14 +462,8 @@ bool ReclaimEnabled() {
   return enabled;
 }
 
-// The size below which a capture is "small" for every memory decision this
-// file makes: the heap is not collected between captures until it holds more
-// than this, a document is not torn down before its raster unless its bytes
-// or the heap exceed it, and the raster's freed spans are left warm unless
-// the raster held more than it. One number, because they are one judgement --
-// below it, the collection, the decommit and the page faults that follow cost
-// a small capture more than keeping the memory ever could; above it, the
-// memory is worth more than the milliseconds.
+// For larger captures, detach the page before raster and return freed
+// spans to the system. Small captures keep those spans warm across calls.
 constexpr size_t kSmallCaptureBytes = 16u << 20;
 
 }  // namespace
@@ -1093,7 +1103,8 @@ base::expected<void, std::string> CheckImageSize(
 
 }  // namespace
 
-ShotRenderer::ShotRenderer() = default;
+ShotRenderer::ShotRenderer()
+    : image_buffers_(std::make_unique<ImageBuffers>()) {}
 
 ShotRenderer::~ShotRenderer() {
   // A capture still rastering is delivered before anything it reads -- the
@@ -1120,6 +1131,43 @@ void ShotRenderer::TearDown() {
   page_ = nullptr;
 }
 
+void ShotRenderer::CollectDetachedPages() {
+  blink::ThreadState* thread_state = blink::ThreadState::Current();
+  if (!thread_state) {
+    return;
+  }
+
+  // Detached documents can be collected without decommitting the hot
+  // raster buffers. Bound the backlog separately from the size at which
+  // we tear down a live page before raster. Include response bytes because
+  // resources such as web fonts retain storage outside the cppgc heap.
+  constexpr size_t kDetachedBudget = 4u << 20;
+  const size_t used =
+      cppgc::CollectStatistics(thread_state->heap_handle(),
+                               cppgc::HeapStatistics::kBrief)
+          .used_size_bytes;
+  if (used <= kDetachedBudget &&
+      uncollected_external_bytes_ <= kDetachedBudget - used) {
+    return;
+  }
+  const base::TimeTicks started = base::TimeTicks::Now();
+  const size_t external = std::exchange(uncollected_external_bytes_, 0);
+  thread_state->heap().ForceGarbageCollectionSlow(
+      "shot", "between captures",
+      cppgc::Heap::StackState::kMayContainHeapPointers);
+  if (ProfileEnabled()) {
+    const size_t after =
+        cppgc::CollectStatistics(thread_state->heap_handle(),
+                                 cppgc::HeapStatistics::kBrief)
+            .used_size_bytes;
+    LOG(INFO) << "shot: profile gc_between="
+              << (base::TimeTicks::Now() - started).InMillisecondsF()
+              << " used_before_kb=" << (used >> 10)
+              << " used_after_kb=" << (after >> 10)
+              << " external_kb=" << (external >> 10);
+  }
+}
+
 void ShotRenderer::TearDownWhenIdle() {
   if (!frame_ && !page_) {
     return;
@@ -1142,18 +1190,29 @@ void ShotRenderer::TearDownIfStill(uint64_t serial) {
     // them while idle so the next capture's first raster does not pay for
     // removing the previous page's cached pixels. Live entries stay cached.
     SkResourceCache::CheckMessages();
+    // Prefer the idle turn to charging the next request for old pages.
+    // Never collect inside a nested load pump.
+    if (!gc_disabled_ && !CaptureContext::Current()) {
+      CollectDetachedPages();
+    }
   }
 }
 
-void ShotRenderer::ReleaseRetained() {
+void ShotRenderer::ReleaseRetained(bool keep_idle_thumbnails) {
   // The bitmap may be the lane's until its capture is out.
   DrainRaster();
   TearDown();
-  small_bitmap_.reset();
-  small_scratch_.clear();
+  image_buffers_->Release(keep_idle_thumbnails);
+  // PurgeMemory collects the entire heap immediately after this call.
+  uncollected_external_bytes_ = 0;
   // The next capture makes a new one; this one's queues go with the
   // collection that follows a purge.
   agent_group_scheduler_ = nullptr;
+}
+
+void ShotRenderer::ReleaseIdleBuffers() {
+  DrainRaster();
+  image_buffers_->Release(/*keep_idle_thumbnails=*/false);
 }
 
 base::expected<void, std::string> ShotRenderer::WaitForLoad(
@@ -1174,6 +1233,7 @@ base::expected<void, std::string> ShotRenderer::WaitForLoad(
   base::TimeDelta slice = kPumpSliceAfterProgress;
   int rounds = 0;
   int lifecycles = 0;
+  int previous_requests = 0;
   const bool profile_wait = ProfileEnabled() && EnvInt("SHOT_PROFILE_WAIT", 0);
   // SHOT_WAIT_GC_MB lowers the floor, which is how the collection below is
   // exercised on a page that does not churn enough to reach it. Read once:
@@ -1220,10 +1280,18 @@ base::expected<void, std::string> ShotRenderer::WaitForLoad(
     const unsigned in_flight = document->Fetcher()->ActiveRequestCount();
     const CaptureContext* capture = CaptureContext::Current();
     const bool overlaps_network = !capture || capture->network_requested();
+    // A batch of local font subsets or photos is delivered on this same
+    // thread. Relayout between two successful deliveries serializes the
+    // reads behind work the next arrival will invalidate. If progress
+    // stops, the usual timer still lets layout discover more resources.
+    const int requests = capture ? capture->stats().requests : 0;
+    const bool local_progress =
+        !overlaps_network && requests != previous_requests;
+    previous_requests = requests;
     const bool run_lifecycle =
-        (rounds == 0 && (in_flight == 0 || overlaps_network)) ||
-        in_flight == 0 ||
-        base::TimeTicks::Now() - last_lifecycle >= kLifecycleInterval;
+        in_flight == 0 || (rounds == 0 && overlaps_network) ||
+        (!local_progress &&
+         base::TimeTicks::Now() - last_lifecycle >= kLifecycleInterval);
     // While something is still in flight, the round runs style and layout
     // only. Layout is what discovers the requests a round is run to find --
     // a font is fetched when shaping first needs it, a background image
@@ -1259,10 +1327,10 @@ base::expected<void, std::string> ShotRenderer::WaitForLoad(
     // happen while the page is still loading, which is the only time it is
     // worth anything: the bytes go out on a background thread during a wait
     // the main thread was going to spend on the network regardless.
-    // Once loaded, raster needs these bytes immediately; starting a disk
-    // write then buys no overlap and can make the subsequent decode read them
-    // straight back. Park only while there is a load/quiet-window wait left.
-    if ((!loaded || network_idle) && ParkImagesEnabled() &&
+    // The final load event can still be queued with no requests outstanding.
+    // Starting a write then pins the last response across raster and may
+    // make the next decode read the same bytes straight back from disk.
+    if ((active > 0 || network_idle) && ParkImagesEnabled() &&
         blink::ParkableImageManager::Instance().Size() > 0) {
       ProvideParkingFile();
       blink::ParkableImageManager::Instance().MaybeParkImagesForTesting();
@@ -1307,7 +1375,8 @@ base::expected<void, std::string> ShotRenderer::WaitForLoad(
     // the last time it was measured -- proportional, so a page whose heap is
     // genuinely large pays once, and a page that only churns pays a few
     // milliseconds to stay small.
-    if (run_lifecycle && active > 0 && gc_disabled_) {
+    if ((run_lifecycle || (local_progress && rounds % 8 == 0)) && active > 0 &&
+        gc_disabled_) {
       blink::ThreadState* thread_state = blink::ThreadState::Current();
       const size_t used =
           cppgc::CollectStatistics(thread_state->heap_handle(),
@@ -1351,6 +1420,19 @@ base::expected<void, std::string> ShotRenderer::WaitForLoad(
           base::NumberToString(timeout.InMilliseconds()) + "ms (" +
           base::NumberToString(document->Fetcher()->ActiveRequestCount()) +
           " request(s) still active)");
+    }
+
+    // The last layout delay normally posts a zero-delay timer that calls
+    // CheckCompleted(). Once layout is off the stack we can do that check
+    // directly. Blink still decides whether load can fire. Go through the
+    // usual final lifecycle pass after onload, including any new resources.
+    if (paint && !network_idle && !overlaps_network && active == 0 &&
+        document->HasFinishedParsing() && !document->IsLoadCompleted() &&
+        !document->IsDelayingLoadEvent()) {
+      document->CheckCompleted();
+      if (document->IsLoadCompleted()) {
+        continue;
+      }
     }
 
     // ShotURLLoader answers by posting back to this thread, so draining the
@@ -1527,14 +1609,8 @@ base::expected<void, std::string> ShotRenderer::CreatePage(
   if (!agent_group_scheduler_) {
     agent_group_scheduler_ = scheduler->CreateAgentGroupScheduler();
   }
-  // The colour maps every page is built from -- the CSS system colours, the
-  // form-control palette -- computed once. Page builds its providers from
-  // these; handed nothing it would compute the defaults again, three
-  // providers' worth of colour mixing, for every capture.
-  static const base::NoDestructor<blink::ColorProviderColorMaps>
-      color_provider_colors(blink::ColorProviderColorMaps::CreateDefault());
   page_ = blink::Page::CreateNonOrdinary(*chrome_client, *agent_group_scheduler_,
-                                         color_provider_colors.get());
+                                         /*color_provider_colors=*/nullptr);
   if (!page_) {
     return base::unexpected("could not create the page");
   }
@@ -1573,7 +1649,7 @@ base::expected<void, std::string> ShotRenderer::CreatePage(
       static_cast<float>(request.scale));
   const base::TimeTicks settings_applied = base::TimeTicks::Now();
 
-  auto* frame_client = blink::MakeGarbageCollected<FrameClient>();
+  auto* frame_client = blink::MakeGarbageCollected<FrameClient>(input);
   frame_ = blink::MakeGarbageCollected<blink::LocalFrame>(
       frame_client, *page_, /*owner=*/nullptr, /*parent=*/nullptr,
       /*previous_sibling=*/nullptr,
@@ -1582,12 +1658,8 @@ base::expected<void, std::string> ShotRenderer::CreatePage(
       mojo::NullRemote());
   frame_->SetView(blink::MakeGarbageCollected<blink::LocalFrameView>(*frame_));
   const base::TimeTicks frame_created = base::TimeTicks::Now();
-  // Init() loads the initial empty document: a DocumentLoader, a
-  // LocalDOMWindow and a Document that ForceSynchronousDocumentInstall()
-  // shuts down a moment later to install the real one into the same window.
-  // The loader and the window are what the real document fetches and lives
-  // through, so the empty document is the price of having them; timed
-  // separately (SHOT_PROFILE) so that price is known rather than guessed.
+  // Give every capture its own loader, window and document. For HTML the
+  // new document is already at the final URL and ready for the parser.
   frame_->Init(/*opener=*/nullptr, blink::DocumentToken(),
                blink::InitiatorStateToken(),
                /*policy_container=*/nullptr, blink::StorageKey(),
@@ -1653,8 +1725,8 @@ struct ShotRenderer::RasterJob {
   StagedOutput direct_output;
   // The renderer's, borrowed for as long as this job rasters. Only one
   // thread rasters at a time (see DrainRaster), so only one job holds them.
-  raw_ptr<SkBitmap> small_bitmap = nullptr;
-  raw_ptr<std::vector<SkBitmap>> small_scratch = nullptr;
+  raw_ptr<ImageBuffers> buffers = nullptr;
+  bool retain_encoded = false;
 };
 
 // static
@@ -1766,7 +1838,7 @@ base::expected<void, std::string> ShotRenderer::RasterPrepared(
   if (!job.tiled) {
     auto stream = ImageStream::Create(
         job.width_px, job.height_px, job.request, job.opaque, job.surface_props,
-        job.direct_output.TakeFile(), job.small_bitmap, job.small_scratch);
+        job.direct_output.TakeFile(), *job.buffers, job.retain_encoded);
     if (!stream.has_value()) {
       return base::unexpected(stream.error());
     }
@@ -1837,7 +1909,7 @@ base::expected<void, std::string> ShotRenderer::RasterPrepared(
         }
         auto stream = ImageStream::Create(
             job.width_px, tile_px, job.request, job.opaque, job.surface_props,
-            output->TakeFile(), job.small_bitmap, job.small_scratch);
+            output->TakeFile(), *job.buffers, /*retain_encoded=*/false);
         if (!stream.has_value()) {
           return base::unexpected(stream.error());
         }
@@ -2074,55 +2146,11 @@ base::expected<void, std::string> ShotRenderer::RenderDocument(
   // garbage. The cost is proportional to what there is to reclaim: 0.4 ms for a
   // small page, 66 ms after a 270 MB one.
   //
-  // The consequence to be aware of is that within a single capture the heap
-  // only grows. A page that churns garbage across many lifecycle rounds -- a
-  // slow drip of fonts, say -- holds all of it until the capture ends. That is
-  // bounded by the request timeout, and by the size of the document that
-  // request asked for.
+  // WaitForLoad can collect between layouts on slow pages. For a run of
+  // small pages, collect after detach. The next request may arrive before
+  // the posted teardown runs, or a failed request may have no pending task.
+  CollectDetachedPages();
   blink::ThreadState* thread_state = blink::ThreadState::Current();
-  if (thread_state) {
-    const size_t used = cppgc::CollectStatistics(thread_state->heap_handle(),
-                                                 cppgc::HeapStatistics::kBrief)
-                            .used_size_bytes;
-    // Below this there is not enough garbage to be worth a stop-the-world
-    // sweep, and skipping it lets a run of small captures amortise one
-    // collection over several documents rather than paying per capture. It has
-    // to be a size rather than "every capture" in one direction and cannot be
-    // omitted in the other: with collection disabled during captures and no
-    // allocation happening between them, this call is the only thing that ever
-    // reclaims anything.
-    //
-    // The heap size alone is the wrong measure of "how much is waiting",
-    // because the largest thing a page holds is often not in the heap. A web
-    // font is the clearest case: a FontFace keeps a FontCustomPlatformData
-    // keeps an SkTypeface keeps the font's bytes, and those bytes are Skia's
-    // allocation, not cppgc's. A 10 MB font leaves a heap of 1.3 MB, so
-    // twenty captures of the same page left twenty fonts alive and 400 MB of
-    // private commit, all of it released the moment anything collected -- the
-    // idle purge, which is why a resident worker between bursts looked fine
-    // and a worker under a burst did not. `uncollected_external_bytes_` is
-    // what those pages fetched, so the sum is the whole of what a collection
-    // here would return rather than the part cppgc happens to own.
-    if (used + uncollected_external_bytes_ > kSmallCaptureBytes) {
-      const base::TimeTicks gc_started = base::TimeTicks::Now();
-      const size_t external = uncollected_external_bytes_;
-      uncollected_external_bytes_ = 0;
-      thread_state->heap().ForceGarbageCollectionSlow(
-          "shot", "between captures",
-          cppgc::Heap::StackState::kMayContainHeapPointers);
-      if (ProfileEnabled()) {
-        const size_t after =
-            cppgc::CollectStatistics(thread_state->heap_handle(),
-                                     cppgc::HeapStatistics::kBrief)
-                .used_size_bytes;
-        LOG(INFO) << "shot: profile gc_between="
-                  << (base::TimeTicks::Now() - gc_started).InMillisecondsF()
-                  << " used_before_kb=" << (used >> 10)
-                  << " used_after_kb=" << (after >> 10)
-                  << " external_kb=" << (external >> 10);
-      }
-    }
-  }
   // Released after `tear_down` is declared, so it runs first: the teardown
   // this guards must not run with collection still disabled. A flag on the
   // renderer rather than a scope object on this stack because WaitForLoad()
@@ -2165,13 +2193,6 @@ base::expected<void, std::string> ShotRenderer::RenderDocument(
 
   const base::TimeTicks install_started = base::TimeTicks::Now();
   {
-    scoped_refptr<blink::SharedBuffer> data =
-        blink::SharedBuffer::Create(base::span(input.body));
-    // The caller's copy is dead the moment blink has one: the parser reads
-    // the buffer below, and nothing after this looks at the bytes again. On a
-    // page whose <style> block is three megabytes, keeping it to the end of
-    // the capture was three megabytes resident for no reader.
-    std::string().swap(input.body);
     // The charset from the Content-Type header goes in as exactly that, the
     // header encoding, so TextResourceDecoder ranks it the way a browser does:
     // below a byte order mark, above <meta charset>. With no header charset the
@@ -2182,7 +2203,7 @@ base::expected<void, std::string> ShotRenderer::RenderDocument(
     frame_->ForceSynchronousDocumentInstall(
         blink::AtomicString(blink::String::FromUtf8(
             input.mime_type.empty() ? "text/html" : input.mime_type)),
-        *data, blink::KURL(input.url),
+        std::move(input.body), blink::KURL(input.url),
         blink::AtomicString(blink::String::FromUtf8(input.charset)));
   }
 
@@ -2531,8 +2552,6 @@ base::expected<void, std::string> ShotRenderer::RenderDocument(
   }
   auto job = std::make_unique<RasterJob>();
   job->request = request;
-  // The caller's document has been parsed and has no reader in the raster.
-  job->request.document.reset();
   job->region = region;
   job->slices = std::move(slices);
   job->prepared_windows = std::move(prepared_windows);
@@ -2545,8 +2564,10 @@ base::expected<void, std::string> ShotRenderer::RenderDocument(
   job->width_px = width_px;
   job->height_px = height_px;
   job->direct_output = std::move(direct_output);
-  job->small_bitmap = &small_bitmap_;
-  job->small_scratch = &small_scratch_;
+  job->buffers = image_buffers_.get();
+  // A large download can still produce a small picture. Collect the page
+  // as above, but bound the independent raster history by output size.
+  job->retain_encoded = !one_shot_ && small_capture;
 
   if (pipeline && *pipeline && !one_shot_ && !tiled &&
       job->prepared_windows.size() == 1 && small_capture && overlap_probe_ &&

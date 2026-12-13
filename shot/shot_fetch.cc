@@ -4,18 +4,22 @@
 
 #include "shot/shot_fetch.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <deque>
 #include <map>
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <utility>
 
 #include "base/auto_reset.h"
 #include "base/functional/bind.h"
 #include "base/logging.h"
 #include "base/no_destructor.h"
+#include "base/numerics/byte_conversions.h"
+#include "base/numerics/safe_conversions.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_view_util.h"
 #include "base/task/single_thread_task_runner.h"
@@ -37,7 +41,8 @@ namespace {
 // One read at a time, 64 KiB each. Large enough that a typical stylesheet or
 // font arrives in one or two passes, small enough that a request that is
 // abandoned mid-body is not holding a megabyte.
-constexpr int kReadBufferSize = 64 * 1024;
+constexpr size_t kReadBufferSize = 64 * 1024;
+constexpr size_t kUnknownLengthBlock = 4096;
 
 // A ceiling, not a policy about what is reasonable to fetch. Without one, a
 // response with no Content-Length and a server that never stops is an
@@ -336,7 +341,82 @@ void FetchCharge::Release() {
   ResumeReads();
 }
 
-ShotFetch::ShotFetch() = default;
+// //net may still own a read after cancellation. The allocation lives in its
+// IOBuffer until the last reference goes away, never in the requesting page.
+// After a completed read we can safely advance the writable span, then hand
+// the whole block to Blink without copying it through a second response body.
+class ShotFetch::ReadBuffer final : public net::IOBuffer {
+ public:
+  explicit ReadBuffer(size_t capacity)
+      : data_(blink::Vector<char>::CreateForOverwrite(
+            base::checked_cast<blink::wtf_size_t>(capacity))) {
+    PrepareRead();
+  }
+
+  bool Advance(size_t count) {
+    CHECK_LE(count, static_cast<size_t>(size()));
+    used_ += count;
+    PrepareRead();
+    return used_ == data_.size();
+  }
+
+  // The first full block of a chunked WebP includes a RIFF file length.
+  // Treat it only as a reservation hint. Stop and commit data at actual
+  // EOF, even when the prefix was wrong.
+  size_t GrowForWebP(size_t charged) {
+    const auto prefix = base::span(data_).first(used_);
+    const std::string_view header = base::as_string_view(prefix);
+    if (header.size() < 12 || !header.starts_with("RIFF") ||
+        header.substr(8, 4) != "WEBP") {
+      return 0;
+    }
+    const size_t length = base::U32FromLittleEndian(
+        base::as_bytes(prefix).subspan<4, 4>());
+    if (length > kMaximumBodyBytes - 8 ||
+        length + 8 <= std::max(used_, charged)) {
+      return 0;
+    }
+    const size_t total = length + 8;
+    if (g_bytes_in_flight != charged && !MayReadNow(total - charged)) {
+      return 0;
+    }
+    auto block = blink::Vector<char>::CreateForOverwrite(
+        base::checked_cast<blink::wtf_size_t>(total + 1));
+    base::span(block).copy_prefix_from(prefix);
+    ClearSpan();
+    data_ = std::move(block);
+    PrepareRead();
+    return total;
+  }
+
+  void FlushTo(blink::SegmentedBuffer& body) {
+    ClearSpan();
+    if (used_ == 0) {
+      return;
+    }
+    // Only the prefix confirmed by completed reads is initialized.
+    data_.Shrink(base::checked_cast<blink::wtf_size_t>(used_));
+    data_.ShrinkToReasonableCapacity();
+    body.Append(std::move(data_));
+  }
+
+ private:
+  ~ReadBuffer() override { ClearSpan(); }
+
+  void PrepareRead() {
+    auto remaining = base::as_writable_byte_span(data_).subspan(used_);
+    SetSpan(remaining.first(std::min(remaining.size(), kReadBufferSize)));
+  }
+
+  blink::Vector<char> data_;
+  size_t used_ = 0;
+};
+
+ShotFetch::ShotFetch(Target target) {
+  if (target == Target::kDocument) {
+    result_.document.emplace();
+  }
+}
 
 ShotFetch::~ShotFetch() {
   // First, because giving the budget back below lets other reads run, and one
@@ -439,7 +519,6 @@ void ShotFetch::StartNow(const GURL& url,
       net::SiteForCookies::FromOrigin(initiator)));
   request_->set_initiator(initiator);
 
-  buffer_ = base::MakeRefCounted<net::IOBufferWithSize>(kReadBufferSize);
   request_->Start();
 }
 
@@ -587,9 +666,8 @@ void ShotFetch::OnResponseStarted(net::URLRequest* request, int net_error) {
   // Reserve from Content-Length when the server gave a believable one, so a
   // multi-megabyte image is not grown a buffer at a time -- and wait, if that
   // reservation would not fit alongside the bodies already in memory. A
-  // response with no Content-Length reserves nothing and asks for nothing, so
-  // it waits only while the budget is full; what it turns out to cost is
-  // counted as it arrives, and stops it in the middle if it goes too far.
+  // response with no Content-Length starts with no reservation. Charge it
+  // as bytes arrive, including a later WebP reservation if one fits.
   const int64_t declared = request->GetExpectedContentSize();
   const size_t expected =
       declared > 0 && static_cast<size_t>(declared) <= kMaximumBodyBytes
@@ -607,8 +685,24 @@ void ShotFetch::OnResponseStarted(net::URLRequest* request, int net_error) {
 void ShotFetch::BeginReading(size_t expected) {
   read_seq_ = g_next_read_seq++;
   ActiveReads().insert(read_seq_);
+  // Keep a spare byte to read EOF without allocating another block. A length
+  // is only a hint (in particular for decoded responses). Bound speculative
+  // capacity and keep Read() itself at 64 KiB for fairness and accounting.
+  constexpr size_t kMaxBlock = 16u << 20;
+  // WebP's demuxer needs a contiguous input. A known length has already
+  // passed admission and is charged in full, up to the response limit.
+  size_t limit = kMaxBlock;
+  if (result_.document) {
+    limit = kReadBufferSize;
+  } else if (result_.mime_type == "image/webp") {
+    limit = kMaximumBodyBytes;
+  }
+  buffer_ = base::MakeRefCounted<ReadBuffer>(
+      expected ? std::min(expected + 1, limit) : kUnknownLengthBlock);
   if (expected != 0) {
-    result_.body.reserve(expected);
+    if (result_.document) {
+      result_.document->reserve(expected);
+    }
     HoldBytes(expected);
   }
   ReadMore();
@@ -642,6 +736,9 @@ void ShotFetch::ReadMore() {
       }
       return;
     }
+    if (!buffer_) {
+      buffer_ = base::MakeRefCounted<ReadBuffer>(kReadBufferSize);
+    }
     const int rv = request_->Read(buffer_.get(), buffer_->size());
     if (rv == net::ERR_IO_PENDING) {
       // OnReadCompleted resumes the loop.
@@ -659,21 +756,40 @@ bool ShotFetch::Consume(int bytes_read) {
     return false;
   }
   if (bytes_read == 0) {
+    if (!result_.document) {
+      buffer_->FlushTo(result_.body);
+    }
     Finish(net::OK);
     return false;
   }
-  if (result_.body.size() + static_cast<size_t>(bytes_read) >
-      kMaximumBodyBytes) {
+  const size_t count = static_cast<size_t>(bytes_read);
+  if (received_ + count > kMaximumBodyBytes) {
     request_->Cancel();
     Finish(net::ERR_FILE_TOO_BIG);
     return false;
   }
-  result_.body.append(
-      base::as_string_view(buffer_->first(static_cast<size_t>(bytes_read))));
+  received_ += count;
+  if (result_.document) {
+    result_.document->append(base::as_string_view(buffer_->first(count)));
+    if (count == static_cast<size_t>(buffer_->size()) &&
+        count < kReadBufferSize) {
+      buffer_ = base::MakeRefCounted<ReadBuffer>(kReadBufferSize);
+    }
+  } else if (buffer_->Advance(count)) {
+    if (received_ == kUnknownLengthBlock &&
+        result_.mime_type == "image/webp") {
+      if (size_t expected = buffer_->GrowForWebP(reading_bytes_)) {
+        HoldBytes(expected);
+        return true;
+      }
+    }
+    buffer_->FlushTo(result_.body);
+    buffer_.reset();
+  }
   // A body that outgrew its Content-Length, or arrived without one, is
   // counted as it comes. What that costs is decided at the top of ReadMore,
   // which is where a body that has taken more than its share stops.
-  HoldBytes(result_.body.size());
+  HoldBytes(received_);
   return true;
 }
 
@@ -685,7 +801,7 @@ void ShotFetch::Finish(int net_error) {
   // would be two counts that agree until one of them grows a new early return.
   if (CaptureContext* capture = CaptureContext::Current()) {
     capture->RecordResource(result_.was_cached, net_error != net::OK,
-                            static_cast<int64_t>(result_.body.size()));
+                            static_cast<int64_t>(received_));
     capture->NotifyProgress();
   }
   // The request is done with; dropping it here means a callback that renders

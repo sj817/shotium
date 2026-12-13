@@ -10,6 +10,7 @@
 #include "base/memory/ptr_util.h"
 #include "base/trace_event/trace_event.h"
 #include "third_party/blink/renderer/platform/bindings/script_forbidden_scope.h"
+#include "third_party/blink/renderer/platform/scheduler/common/process_state.h"
 #include "third_party/blink/renderer/platform/scheduler/public/task_attribution_tracker.h"
 
 namespace blink {
@@ -26,14 +27,25 @@ EventLoop::EventLoop(Delegate* delegate) : delegate_(delegate) {
   DCHECK(delegate);
 }
 
-EventLoop::~EventLoop() = default;
+EventLoop::~EventLoop() {
+  const size_t remaining = static_cast<size_t>(pending_microtasks_.size()) +
+                           end_of_checkpoint_tasks_.size();
+  if (remaining) {
+    internal::ProcessState::Get()->queued_microtasks.fetch_sub(
+        remaining, std::memory_order_relaxed);
+  }
+}
 
 void EventLoop::EnqueueMicrotask(base::OnceClosure task) {
   pending_microtasks_.push_back(std::move(task));
+  internal::ProcessState::Get()->queued_microtasks.fetch_add(
+      1, std::memory_order_relaxed);
 }
 
 void EventLoop::EnqueueEndOfMicrotaskCheckpointTask(base::OnceClosure task) {
   end_of_checkpoint_tasks_.push_back(std::move(task));
+  internal::ProcessState::Get()->queued_microtasks.fetch_add(
+      1, std::memory_order_relaxed);
 }
 
 void EventLoop::RunEndOfMicrotaskCheckpointTasks() {
@@ -45,6 +57,8 @@ void EventLoop::RunEndOfMicrotaskCheckpointTasks() {
   // 5. Cleanup Indexed Database Transactions.
   if (!end_of_checkpoint_tasks_.empty()) {
     Vector<base::OnceClosure> tasks = std::move(end_of_checkpoint_tasks_);
+    internal::ProcessState::Get()->queued_microtasks.fetch_sub(
+        tasks.size(), std::memory_order_relaxed);
     for (auto& task : tasks)
       std::move(task).Run();
   }
@@ -71,6 +85,8 @@ void EventLoop::PerformMicrotaskCheckpoint() {
     TRACE_EVENT0("renderer.scheduler", "RunPendingMicrotask");
     base::OnceClosure task = std::move(pending_microtasks_.front());
     pending_microtasks_.pop_front();
+    internal::ProcessState::Get()->queued_microtasks.fetch_sub(
+        1, std::memory_order_relaxed);
     TaskAttributionTracker::MicrotaskTraceScope scope;
     std::move(task).Run();
   }

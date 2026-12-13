@@ -1,7 +1,7 @@
-import crypto from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 
+import {hexDigest} from './node.js';
 import {DAEMON_PROTOCOL_VERSION} from './protocol.js';
 
 // What endpointFor() needs to know: a resolved configuration, plus the two
@@ -46,7 +46,7 @@ function endpointKey(options: EndpointOptions): string {
     options.userAgent ?? null,
     options.resourceDir ? path.resolve(options.resourceDir) : null,
   ]);
-  return crypto.createHash('sha256').update(identity).digest('hex').slice(0, 16);
+  return hexDigest('sha256', identity).slice(0, 16);
 }
 
 // Windows has named pipes and no filesystem sockets; POSIX has the reverse.

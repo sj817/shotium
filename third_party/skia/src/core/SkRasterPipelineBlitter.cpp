@@ -69,6 +69,31 @@ static bool can_direct_blit(const SkPaint& paint) {
     return false;
 }
 
+enum class GradientAxis : uint8_t { kNone, kHorizontal, kVertical };
+
+// A linear gradient reads only the first coordinate after MatrixRec::apply.
+// Use the actual device-to-gradient transform including all local matrices.
+// Comparing the endpoints or using an epsilon would miss small rotations.
+static GradientAxis linear_gradient_axis(const SkRasterPipeline& shader) {
+    using Op = SkRasterPipelineOp;
+    auto* m = shader.getStageList();
+    while (m && m->prev && m->prev->prev) {
+        m = m->prev;
+    }
+    if (!m || !m->prev || m->prev->stage != Op::seed_shader) {
+        return GradientAxis::kNone;
+    }
+    if (m->stage == Op::matrix_scale_translate || m->stage == Op::matrix_translate) {
+        return GradientAxis::kHorizontal;
+    }
+    if (m->stage == Op::matrix_2x3) {
+        const auto* coeff = static_cast<const float*>(m->ctx);
+        if (coeff[1] == 0) { return GradientAxis::kHorizontal; }
+        if (coeff[0] == 0) { return GradientAxis::kVertical; }
+    }
+    return GradientAxis::kNone;
+}
+
 class SkRasterPipelineBlitter final : public SkBlitter {
 public:
     // This is our common entrypoint for creating the blitter once we've sorted out shaders.
@@ -79,7 +104,8 @@ public:
                              const SkRasterPipeline& shaderPipeline,
                              bool is_opaque,
                              bool is_constant,
-                             const SkShader* clipShader);
+                             const SkShader* clipShader,
+                             GradientAxis gradientAxis = GradientAxis::kNone);
 
     SkRasterPipelineBlitter(SkPixmap dst,
                             const SkPaint& paint,
@@ -118,6 +144,7 @@ private:
     // set to pipeline storage (for alpha) if we have a clipShader
     void*                  fClipShaderBuffer = nullptr; // "native" : float or U16
 
+    GradientAxis fGradientAxis = GradientAxis::kNone;
     bool fCanDirectBlit;
     const SkColor4f fDirectBlitPaintColor;
     std::optional<uint64_t> fDirectBlitValue;
@@ -215,6 +242,12 @@ SkBlitter* SkCreateRasterPipelineBlitter(const SkPixmap& dst,
         return nullptr;
     }
 
+    GradientAxis axis = GradientAxis::kNone;
+    if (dst.colorType() == kN32_SkColorType && !clipShader && !paint.getColorFilter() &&
+        paint.getShader() &&
+        as_SB(paint.getShader())->asGradient() == SkShaderBase::GradientType::kLinear) {
+        axis = linear_gradient_axis(shaderPipeline);
+    }
     return SkRasterPipelineBlitter::Create(dst,
                                            paint,
                                            dstPaintColor,
@@ -222,7 +255,8 @@ SkBlitter* SkCreateRasterPipelineBlitter(const SkPixmap& dst,
                                            shaderPipeline,
                                            is_opaque,
                                            is_constant,
-                                           clipShader.get());
+                                           clipShader.get(),
+                                           axis);
 }
 
 namespace SkRasterPipelineVisualizer {
@@ -305,7 +339,8 @@ SkBlitter* SkRasterPipelineBlitter::Create(const SkPixmap& dst,
                                            const SkRasterPipeline& shaderPipeline,
                                            bool is_opaque,
                                            bool is_constant,
-                                           const SkShader* clipShader) {
+                                           const SkShader* clipShader,
+                                           GradientAxis gradientAxis) {
     auto blitter = alloc->make<SkRasterPipelineBlitter>(dst, paint, alloc);
 
     // Our job in this factory is to fill out the blitter's color and blend pipelines.
@@ -488,6 +523,9 @@ SkBlitter* SkRasterPipelineBlitter::Create(const SkPixmap& dst,
             return nullptr;
         }
         blitter->fBlendMode = as_BB(blender)->asBlendMode();
+        if (blitter->fBlendMode == SkBlendMode::kSrc) {
+            blitter->fGradientAxis = gradientAxis;
+        }
     }
 
     blitter->fDstPtr = SkRasterPipelineContexts::MemoryCtx{
@@ -563,6 +601,35 @@ void SkRasterPipelineBlitter::blitRect(int x, int y, int w, int h) {
         fBlitRect = p.compile();
     }
 
+    // A Src fill does not read the destination. Keep Skia's entire 8x8
+    // dither period and shade it at the original device coordinates.
+    if (fGradientAxis == GradientAxis::kHorizontal) {
+        const int rows = fDitherRate == 0 ? 1 : 8;
+        if (h > rows) {
+            fBlitRect(x,y,w,rows);
+            for (int i = rows; i < h; ++i) {
+                memcpy(fDst.writable_addr32(x,y+i), fDst.addr32(x,y+i-rows),
+                       sizeof(uint32_t) * w);
+            }
+            return;
+        }
+    } else if (fGradientAxis == GradientAxis::kVertical && w >= 32) {
+        constexpr int kPeriod = 8;
+        fBlitRect(x,y,kPeriod,h);
+        for (int i = 0; i < h; ++i) {
+            auto* row = fDst.writable_addr32(x,y+i);
+            if (fDitherRate == 0) {
+                SkOpts::memset32(row+kPeriod, row[0], w-kPeriod);
+            } else {
+                for (int j = kPeriod; j < w;) {
+                    int n = std::min(j, w-j);
+                    memcpy(row+j, row, sizeof(uint32_t) * n);
+                    j += n;
+                }
+            }
+        }
+        return;
+    }
     fBlitRect(x,y,w,h);
 }
 

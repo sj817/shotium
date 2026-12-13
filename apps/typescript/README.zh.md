@@ -49,11 +49,11 @@ npm install @pixel.js/shotium
 
 </details>
 
-运行环境要求 Node.js 18 或更高版本，本包提供原生 ESM 输出并附带完整 TypeScript 类型声明：
+需要 Node.js 18 或更高版本。ESM 和 CommonJS 入口共享同一个运行实例，均提供 TypeScript 类型声明。导入包时不会启动原生引擎。
 
-- 在支持 ESM 的 Node.js 环境中直接通过 `import { screenshot } from '@pixel.js/shotium'` 导入
-- Node.js 20.19 与 22.12 及更高版本原生支持 `require('@pixel.js/shotium')` 同步加载 ES 模块
-- 早期 CommonJS 环境可使用动态导入 `const { screenshot } = await import('@pixel.js/shotium')`
+- ESM 使用 `import { screenshot } from '@pixel.js/shotium'`
+- CommonJS 使用 `const { screenshot } = require('@pixel.js/shotium')`
+- 动态加载使用 `const { screenshot } = await import('@pixel.js/shotium')`
 
 导入本包不会触发原生引擎初始化，在首次调用 `screenshot()` 或显式执行 `start()` 之前不会执行任何原生 Native 逻辑
 
@@ -419,7 +419,7 @@ import shotium, {
 
 ## 类型定义
 
-发布的 `dist/index.d.ts` 由随包分发的 `src/types.ts` 生成，核心接口结构如下：
+两个入口共用 `dist/index.d.cts` 中的类型声明，ESM 通过 `dist/index.d.ts` 重新导出。安装包也包含 `src/types.ts` 源文件。
 
 ```ts
 // ==================== 1. 截图与视口配置 ====================

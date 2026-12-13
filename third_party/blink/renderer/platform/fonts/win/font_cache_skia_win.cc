@@ -29,18 +29,24 @@
  * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
-#include <windows.h>  // For GetACP()
+#include <windows.h>
 
 #include <unicode/uscript.h>
 
+#include <algorithm>
+#include <cstdlib>
 #include <memory>
 #include <string>
 #include <utility>
 
+#include "base/check.h"
 #include "base/debug/alias.h"
 #include "base/feature_list.h"
 #include "base/metrics/histogram_functions.h"
+#include "base/numerics/safe_conversions.h"
+#include "base/strings/string_util_win.h"
 #include "base/trace_event/trace_event.h"
+#include "base/win/scoped_hdc.h"
 #include "skia/ext/font_utils.h"
 #include "third_party/blink/public/platform/web_font_prewarmer.h"
 #include "third_party/blink/renderer/platform/fonts/bitmap_glyphs_block_list.h"
@@ -78,6 +84,43 @@ int32_t EnsureMinimumFontHeightIfNeeded(int32_t font_height) {
   // Chinese.  Please refer to LayoutThemeFontProviderWin.cpp for more
   // information.
   return ((font_height < 12.0f) && (GetACP() == 936)) ? 12.0f : font_height;
+}
+
+// The browser normally supplies these through renderer preferences. Shotium
+// has no browser. Resolve them on first use, in the DPI context of the Blink
+// thread that needs them. A page using explicit fonts needs no shell query.
+struct ShellFontDefaults {
+  struct Font {
+    AtomicString family;
+    int32_t height;
+  };
+
+  ShellFontDefaults() {
+    NONCLIENTMETRICSW metrics = {};
+    metrics.cbSize = sizeof(metrics);
+    CHECK(::SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, metrics.cbSize,
+                                  &metrics, 0));
+    base::win::ScopedGetDC dc(nullptr);
+    const double scale = ::GetDeviceCaps(dc, LOGPIXELSY) / 96.0;
+    const auto from_logfont = [scale](const LOGFONTW& font) {
+      const int32_t height = std::max(
+          1, base::ClampRound<int32_t>(std::abs(font.lfHeight) / scale));
+      return Font{AtomicString(base::as_u16cstr(font.lfFaceName)),
+                  EnsureMinimumFontHeightIfNeeded(height)};
+    };
+    menu = from_logfont(metrics.lfMenuFont);
+    small_caption = from_logfont(metrics.lfSmCaptionFont);
+    status = from_logfont(metrics.lfStatusFont);
+  }
+
+  Font menu;
+  Font small_caption;
+  Font status;
+};
+
+const ShellFontDefaults& ShellFonts() {
+  DEFINE_THREAD_SAFE_STATIC_LOCAL(ShellFontDefaults, fonts, ());
+  return fonts;
 }
 
 static const char kChineseSimplified[] = "zh-Hant";
@@ -124,6 +167,36 @@ void FontCache::SetSystemFontFamily(const AtomicString&) {
   // TODO(https://crbug.com/808221) Use this instead of
   // SetMenuFontMetrics for the system font family.
   NOTREACHED();
+}
+
+int32_t FontCache::MenuFontHeight() {
+  return menu_font_family_name_ ? menu_font_height_
+                                 : ShellFonts().menu.height;
+}
+
+const AtomicString& FontCache::MenuFontFamily() {
+  return menu_font_family_name_ ? *menu_font_family_name_
+                                 : ShellFonts().menu.family;
+}
+
+int32_t FontCache::SmallCaptionFontHeight() {
+  return small_caption_font_family_name_ ? small_caption_font_height_
+                                 : ShellFonts().small_caption.height;
+}
+
+const AtomicString& FontCache::SmallCaptionFontFamily() {
+  return small_caption_font_family_name_ ? *small_caption_font_family_name_
+                                 : ShellFonts().small_caption.family;
+}
+
+int32_t FontCache::StatusFontHeight() {
+  return status_font_family_name_ ? status_font_height_
+                                 : ShellFonts().status.height;
+}
+
+const AtomicString& FontCache::StatusFontFamily() {
+  return status_font_family_name_ ? *status_font_family_name_
+                                 : ShellFonts().status.family;
 }
 
 // static

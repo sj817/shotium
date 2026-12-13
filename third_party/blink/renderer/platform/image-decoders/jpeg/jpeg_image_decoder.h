@@ -28,6 +28,8 @@
 
 #include <memory>
 
+#include "base/containers/span.h"
+
 #include "third_party/blink/renderer/platform/image-decoders/image_decoder.h"
 
 namespace blink {
@@ -61,6 +63,7 @@ class PLATFORM_EXPORT JPEGImageDecoder final : public ImageDecoder {
   bool HasImagePlanes() const { return image_planes_.get(); }
 
   bool OutputScanlines();
+  bool TryDecodeProgressiveRows(base::span<const uint8_t> bytes);
   unsigned DesiredScaleNumerator() const;
   static unsigned DesiredScaleNumerator(wtf_size_t max_decoded_bytes,
                                         wtf_size_t original_bytes,
@@ -84,6 +87,7 @@ class PLATFORM_EXPORT JPEGImageDecoder final : public ImageDecoder {
   };
 
  private:
+  bool EnsureFrame(bool clear);
   // ImageDecoder:
   void DecodeSize() override;
   void Decode(wtf_size_t) override;

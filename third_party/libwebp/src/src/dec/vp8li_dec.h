@@ -49,6 +49,7 @@ typedef struct {
   VP8LColorCache color_cache;
   VP8LColorCache saved_color_cache;  // for incremental
 
+  int max_distance_symbol;  // highest distance code in any used group
   int huffman_mask;
   int huffman_subsample_bits;
   int huffman_xsize;
@@ -68,6 +69,8 @@ struct VP8LDecoder {
 
   uint32_t* pixels;      // Internal data: either uint8_t* for alpha
                          // or uint32_t* for BGRA.
+  int window_size;   // Retained history in pixels, zero for a full buffer.
+  int window_start;  // Absolute index at pixels[0].
   uint32_t* argb_cache;  // Scratch buffer for temporary BGRA storage.
   uint16_t* accumulated_rgb_pixels;  // Scratch buffer for accumulated RGB for
                                      // YUV conversion.

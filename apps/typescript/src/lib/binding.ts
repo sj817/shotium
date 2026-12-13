@@ -1,17 +1,10 @@
 import fs from 'node:fs';
-import {createRequire} from 'node:module';
 import path from 'node:path';
-import {fileURLToPath} from 'node:url';
 
 import type {CaptureStats, CacheEntry, CacheClearResult} from '../types.js';
 import type {WireRequest} from './request.js';
+import {moduleDirectory, nodeRequire} from './node.js';
 import * as platformPackage from './platform.js';
-
-// A .node addon is a CommonJS artefact: there is no ESM loader for one.
-const require = createRequire(import.meta.url);
-
-// ESM has no __dirname. This is the same thing, from the module's own URL.
-const HERE = path.dirname(fileURLToPath(import.meta.url));
 
 /**
  * The engine handle the addon hands back. Opaque on purpose: everything that
@@ -61,8 +54,8 @@ function* candidates(): Generator<string> {
   // Resolve the platform package only when the local build is absent. In a
   // checkout, package resolution can traverse a large pnpm tree even though
   // its result will never be loaded.
-  if (fs.existsSync(path.join(HERE, '..', '..', '..', 'shot', 'BUILD.gn'))) {
-    yield path.join(HERE, '..', '..', '..', 'out', 'Shot', 'shotium.node');
+  if (fs.existsSync(path.join(moduleDirectory, '..', '..', '..', 'shot', 'BUILD.gn'))) {
+    yield path.join(moduleDirectory, '..', '..', '..', 'out', 'Shot', 'shotium.node');
   }
   const dir = platformPackage.packageDir();
   if (dir) {
@@ -92,7 +85,7 @@ export function load(): NativeBinding {
     // broken installation, and the loader's own message -- a missing
     // dependency, an architecture mismatch -- says more than anything that
     // could be substituted for it.
-    const loaded = require(candidate) as NativeBinding;
+    const loaded = nodeRequire(candidate) as NativeBinding;
     if (loaded.bindingVersion !== 1) {
       throw new Error(`shotium: incompatible native binding at ${candidate}; rebuild shot_node or reinstall matching platform packages`);
     }

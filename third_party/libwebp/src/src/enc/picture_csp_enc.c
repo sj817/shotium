@@ -22,6 +22,7 @@
 #include "src/dsp/dsp.h"
 #include "src/dsp/lossless.h"
 #include "src/dsp/yuv.h"
+#include "src/enc/picture_csp_enc.h"
 #include "src/enc/vp8i_enc.h"
 #include "src/utils/random_utils.h"
 #include "src/utils/utils.h"
@@ -119,19 +120,15 @@ static WEBP_INLINE void ConvertRowsToUV(const uint16_t* rgb,
 
 extern void SharpYuvInit(VP8CPUInfo cpu_info_func);
 
-static int ImportYUVAFromRGBA(const uint8_t* r_ptr, const uint8_t* g_ptr,
-                              const uint8_t* b_ptr, const uint8_t* a_ptr,
-                              int step,        // bytes per pixel
-                              int rgb_stride,  // bytes per scanline
-                              float dithering, int use_iterative_conversion,
-                              WebPPicture* const picture) {
+static int ConvertYUVAFromRGBA(const uint8_t* r_ptr, const uint8_t* g_ptr,
+                               const uint8_t* b_ptr, const uint8_t* a_ptr,
+                               int step, int rgb_stride, float dithering,
+                               int use_iterative_conversion,
+                               WebPPicture* const picture) {
   int y;
   const int width = picture->width;
   const int height = picture->height;
-  const int has_alpha = CheckNonOpaque(a_ptr, width, height, step, rgb_stride);
-
-  picture->colorspace = has_alpha ? WEBP_YUV420A : WEBP_YUV420;
-  picture->use_argb = 0;
+  const int has_alpha = picture->a != NULL;
 
   // disable smart conversion if source is too small (overkill).
   if (width < kMinDimensionIterativeConversion ||
@@ -139,9 +136,6 @@ static int ImportYUVAFromRGBA(const uint8_t* r_ptr, const uint8_t* g_ptr,
     use_iterative_conversion = 0;
   }
 
-  if (!WebPPictureAllocYUVA(picture)) {
-    return 0;
-  }
   if (has_alpha) {
     assert(step == 4);
   }
@@ -253,6 +247,54 @@ static int ImportYUVAFromRGBA(const uint8_t* r_ptr, const uint8_t* g_ptr,
     WebPSafeFree(tmp_rgb);
   }
   return 1;
+}
+
+static int ImportYUVAFromRGBA(const uint8_t* r_ptr, const uint8_t* g_ptr,
+                              const uint8_t* b_ptr, const uint8_t* a_ptr,
+                              int step, int rgb_stride, float dithering,
+                              int use_iterative_conversion,
+                              WebPPicture* const picture) {
+  const int has_alpha =
+      CheckNonOpaque(a_ptr, picture->width, picture->height, step, rgb_stride);
+  picture->colorspace = has_alpha ? WEBP_YUV420A : WEBP_YUV420;
+  picture->use_argb = 0;
+  if (!WebPPictureAllocYUVA(picture)) return 0;
+  return ConvertYUVAFromRGBA(r_ptr, g_ptr, b_ptr, a_ptr, step, rgb_stride,
+                             dithering, use_iterative_conversion, picture);
+}
+
+int WebPPictureImport32Rows(WebPPicture* picture, int top, int rows,
+                            const uint8_t* pixels, int stride, int bgra) {
+  WebPPicture view;
+  uint8_t* scratch_alpha = NULL;
+  int ok;
+  if (picture == NULL || pixels == NULL || picture->use_argb ||
+      picture->y == NULL || picture->u == NULL || picture->v == NULL ||
+      picture->width <= 0 || picture->width > stride / 4 ||
+      top < 0 || top >= picture->height || (top & 1) || rows <= 0 ||
+      rows > picture->height - top ||
+      ((rows & 1) && top + rows != picture->height) ||
+      !WebPPictureView(picture, 0, top, picture->width, rows, &view)) {
+    return 0;
+  }
+  // Even an opaque capture can have partially covered pixels along a
+  // fractional viewport edge. ImportRGBA uses their coverage when averaging
+  // chroma, before the caller drops the alpha plane. Preserve that weighting.
+  if (view.a != NULL) {
+    WebPInitAlphaProcessing();
+  } else if (CheckNonOpaque(pixels + 3, view.width, rows, 4, stride)) {
+    scratch_alpha = (uint8_t*)WebPSafeMalloc((uint64_t)view.width, 1);
+    if (scratch_alpha == NULL) return 0;
+    view.a = scratch_alpha;
+    // The alpha samples are discarded. Reuse a single row of storage.
+    view.a_stride = 0;
+  }
+  ok = ConvertYUVAFromRGBA(pixels + (bgra ? 2 : 0), pixels + 1,
+                           pixels + (bgra ? 0 : 2),
+                           view.a != NULL ? pixels + 3 : NULL, 4, stride,
+                           0.f, 0, &view);
+  WebPSafeFree(scratch_alpha);
+  return ok;
 }
 
 #undef SUM4

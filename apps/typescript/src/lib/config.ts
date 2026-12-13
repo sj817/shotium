@@ -1,9 +1,9 @@
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
 import type {StartOptions} from '../types.js';
+import {hexDigest} from './node.js';
 
 // StartOptions with every hole filled in. `cacheDir` is still nullable here
 // because null is an answer -- "no disk cache" -- and not an absent one.
@@ -101,7 +101,7 @@ export function cacheRoot(): string {
  * need to be one -- it is a fixed-length name for a variable-length string.
  */
 export function projectKey(root: string = projectRoot()): string {
-  return crypto.createHash('sha1').update(normalizePath(root)).digest('hex');
+  return hexDigest('sha1', normalizePath(root));
 }
 
 /** This project's cache directory. */

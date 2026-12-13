@@ -9,9 +9,13 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <bit>
 #include <cmath>
+#include <cstring>
 #include <cstdlib>
 #include <map>
+#include <numeric>
 #include <optional>
 #include <string_view>
 #include <utility>
@@ -19,12 +23,14 @@
 #include "base/check_op.h"
 #include "base/compiler_specific.h"
 #include "base/containers/flat_map.h"
+#include "base/containers/heap_array.h"
 #include "base/containers/span.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
 #include "base/logging.h"
 #include "base/memory/ptr_util.h"
 #include "base/memory/raw_ptr.h"
+#include "base/memory/ref_counted_memory.h"
 #include "base/no_destructor.h"
 #include "base/memory/raw_ref.h"
 #include "base/strings/string_number_conversions.h"
@@ -49,30 +55,159 @@
 #include "cc/paint/paint_op_buffer_iterator.h"
 #include "cc/paint/paint_record.h"
 #include "cc/paint/paint_shader.h"
+#include "crypto/hash.h"
 #include "partition_alloc/page_allocator.h"
 #include "partition_alloc/page_allocator_constants.h"
 #include "shot/shot_bytes.h"
+#include "shot/shot_png.h"
 #include "shot/shot_renderer.h"
 #include "shot/shot_request.h"
+#include "third_party/libwebp/src/src/dec/output_rows.h"
+#include "third_party/libwebp/src/src/enc/picture_csp_enc.h"
+#include "third_party/libwebp/src/src/webp/demux.h"
 #include "third_party/libwebp/src/src/webp/encode.h"
 #include "third_party/skia/include/codec/SkCodec.h"
+#include "third_party/skia/include/codec/SkJpegDecoder.h"
 #include "third_party/skia/include/codec/SkPngRustDecoder.h"
 #include "third_party/skia/include/core/SkBitmap.h"
 #include "third_party/skia/include/core/SkCanvas.h"
+#include "third_party/skia/include/core/SkData.h"
 #include "third_party/skia/include/core/SkImage.h"
 #include "third_party/skia/include/core/SkImageInfo.h"
+#include "third_party/skia/include/core/SkMatrix.h"
+#include "third_party/skia/include/core/SkPaint.h"
 #include "third_party/skia/include/core/SkPixmap.h"
+#include "third_party/skia/include/core/SkRegion.h"
 #include "third_party/skia/include/core/SkSamplingOptions.h"
 #include "third_party/skia/include/core/SkStream.h"
 #include "third_party/skia/include/core/SkSurface.h"
 #include "third_party/skia/include/encode/SkEncoder.h"
+#include "third_party/skia/include/utils/SkNoDrawCanvas.h"
+#include "third_party/skia/src/core/SkRasterPipeline.h"
+#include "third_party/skia/src/core/SkRasterPipelineOpList.h"
 #include "third_party/zlib/zlib.h"
 
 extern "C" {
 #include "jpeglib.h"
+#include "jrows.h"
 }
 
 namespace shot {
+
+// An independent PNG run is a function of its row geometry, alpha mode and
+// freshly rendered N32 pixels. Keep compressed bytes only, never a page or
+// a resource. Workers read the last completed image while the writer builds
+// a separate list in row order.
+struct ImageBuffers::BlockHistory {
+  using Sample = uint64_t;
+  using Digest = std::array<uint8_t, crypto::hash::kSha256Size>;
+  struct Strip {
+    int top = 0;
+    int rows = 0;
+    Sample sample{};
+    std::optional<Digest> pixels;
+    uint32_t adler = 0;
+    scoped_refptr<const base::RefCountedBytes> compressed;
+  };
+  int width = 0;
+  bool opaque = false;
+  std::optional<int> jpeg_quality;
+  std::vector<Strip> strips;
+};
+
+struct ImageBuffers::WebpHistory {
+  using Digest = std::array<uint8_t, crypto::hash::kSha256Size>;
+  struct Sample {
+    int width;
+    int height;
+    int quality;
+    bool alpha;
+    uint64_t value;
+    bool operator==(const Sample&) const = default;
+  };
+  std::optional<Sample> sample;
+  std::optional<Digest> digest;
+  std::vector<uint8_t> encoded;
+};
+
+// Remember only a downscaled raster, never an encoded source or a generator.
+// For most images the first capture keeps only the dimensions and length.
+// Only likely repeats and expensive reductions compete for the pixel budget.
+struct ImageBuffers::ThumbnailHistory {
+  static constexpr size_t kMaxBytes = 1u << 20;
+  static constexpr size_t kMaxEntries = 32;
+
+  struct Key {
+    SkImageInfo source;
+    SkISize decode_size;
+    SkISize target;
+    size_t length;
+    std::optional<std::array<uint8_t, crypto::hash::kSha256Size>> digest;
+    bool operator==(const Key&) const = default;
+  };
+  struct Item {
+    Key key;
+    sk_sp<SkImage> image;
+    size_t bytes;
+    double priority;
+  };
+  // A first-come budget favours cheap decodes: they finish before the
+  // expensive ones. Keep the most decode time saved per byte instead. Count
+  // metadata-only candidates too so the next capture hashes only the winners.
+  void Consider(Key key,
+                const sk_sp<SkImage>& image,
+                size_t bytes,
+                double priority) {
+    auto pos = std::ranges::find_if(items, [&](const Item& item) {
+      return priority > item.priority;
+    });
+    const bool verified = key.digest.has_value();
+    items.insert(pos, {std::move(key), verified ? image : nullptr, bytes,
+                       priority});
+    size_t remaining = kMaxBytes;
+    std::erase_if(items, [&](const Item& item) {
+      if (item.bytes > remaining) {
+        return true;
+      }
+      remaining -= item.bytes;
+      return false;
+    });
+    if (items.size() > kMaxEntries) {
+      items.pop_back();
+    }
+  }
+  std::vector<Item> items;
+};
+
+ImageBuffers::ImageBuffers() = default;
+ImageBuffers::~ImageBuffers() = default;
+
+void ImageBuffers::Release(bool keep_idle_thumbnails) {
+  bitmap.reset();
+  std::vector<SkBitmap>().swap(scratch);
+  blocks.reset();
+  webp.reset();
+  if (!keep_idle_thumbnails || !thumbnails) {
+    thumbnails.reset();
+    return;
+  }
+  // A quiet spell often separates two cards using the same photos. Keep
+  // only reductions whose decode cost warrants it. Drop the
+  // originals, metadata-only candidates and all encoded output immediately.
+  constexpr double kMinDecodeUs = base::Milliseconds(16).InMicrosecondsF();
+  size_t remaining = ThumbnailHistory::kMaxBytes / 2;
+  std::erase_if(thumbnails->items, [&](const ThumbnailHistory::Item& item) {
+    if (!item.image || item.bytes > remaining ||
+        item.priority * static_cast<double>(item.bytes) < kMinDecodeUs) {
+      return true;
+    }
+    remaining -= item.bytes;
+    return false;
+  });
+  if (thumbnails->items.empty()) {
+    thumbnails.reset();
+  }
+}
 
 namespace {
 
@@ -137,9 +272,8 @@ constexpr int64_t kSmallCapturePixels = 4 * 1000 * 1000;
 // An image up to this many pixels is rastered as one strip, on the calling
 // thread: one strip through one canvas reproduces the single-surface raster
 // byte for byte, and below this the strips cost more to hand out than they
-// save. Above it the raster is split across the raster threads even for a
-// small capture. A 1280x720 page rasters in 1.5 ms on one core and in about
-// half that on three; a page of filters or gradients, in 18 ms and 6.
+// save. Larger images normally use multiple raster threads. A small capture
+// with a backdrop filter also avoids replaying layers into several surfaces.
 constexpr int64_t kStripRasterPixels = 500 * 1000;
 
 // The largest strip surface a raster thread keeps from one small capture to
@@ -191,7 +325,7 @@ int EnvInt(const char* name, int fallback) {
 // page so wide that such a strip would exceed kMaxStripBytes the overdraw is
 // accepted instead, because a strip larger than the budget is the thing the
 // budget exists to prevent. Even, for WebP's chroma rows.
-int StripRowsFor(int margin, size_t row_bytes) {
+int StripRowsFor(int margin, size_t row_bytes, bool reads_back) {
   // Even, for WebP's chroma planes -- see kStripRows.
   const int64_t floor_rows =
       std::max(8, EnvInt("SHOT_STRIP_ROWS", kStripRows)) & ~1;
@@ -199,8 +333,10 @@ int StripRowsFor(int margin, size_t row_bytes) {
       floor_rows,
       (kMaxStripBytes / static_cast<int64_t>(std::max<size_t>(1, row_bytes))) &
           ~int64_t{1});
-  const int64_t wanted =
-      std::max<int64_t>(floor_rows, 2 * static_cast<int64_t>(margin));
+  // Replaying the layers behind a backdrop is especially expensive. Aim
+  // for at most half a strip of overdraw there, within the same byte cap.
+  const int64_t wanted = std::max<int64_t>(
+      floor_rows, (reads_back ? 4 : 2) * static_cast<int64_t>(margin));
   return static_cast<int>(
       std::min<int64_t>({wanted, by_memory, int64_t{kMaxStripRows}}));
 }
@@ -396,34 +532,133 @@ class EncodedBlock {
   virtual ~EncodedBlock() = default;
 };
 
+// SHA-256 over a lossless description of the raster. The first row is
+// literal. Every gap between literal runs copies bytes exactly one row back,
+// checked by a full byte comparison. This works even across a row boundary:
+// the source of every copied byte precedes it in the reconstructed stream.
+// A plane always starts with a nonempty literal run at offset zero.
+void HashPlane(crypto::hash::Hasher& hash,
+               base::span<const uint8_t> bytes,
+               size_t stride) {
+  constexpr size_t kChunk = 256;
+  DCHECK_GT(stride, 0u);
+  DCHECK_LE(stride, bytes.size());
+  size_t start = 0;
+  auto append = [&](size_t end) {
+    if (end != start) {
+      const std::array<size_t, 2> run = {start, end - start};
+      hash.Update(base::as_byte_span(run));
+      hash.Update(bytes.subspan(start, end - start));
+    }
+  };
+  for (size_t pos = stride; pos + kChunk <= bytes.size(); pos += kChunk) {
+    if (bytes.subspan(pos, kChunk) == bytes.subspan(pos - stride, kChunk)) {
+      append(pos);
+      start = pos + kChunk;
+    }
+  }
+  append(bytes.size());
+}
+
+// Sample across rows and columns, including images whose dimensions are
+// multiples of the sample count. Only a full digest can authorize reuse.
+uint64_t SamplePlane(base::span<const uint8_t> bytes) {
+  uint64_t sample = 0;
+  uint32_t phase = 0;
+  for (int i = 0; i < 128; ++i) {
+    sample = sample * 131 + bytes[(uint64_t{phase} * bytes.size()) >> 32];
+    phase += 0x9e3779b9u;
+  }
+  return sample;
+}
+
+using BlockHistory = ImageBuffers::BlockHistory;
+
+struct PixelBlock : EncodedBlock, BlockHistory::Strip {};
+
+// Workers read only the previous capture. The writer records completed
+// blocks in order and replaces the list once all readers have stopped.
+// This never skips loading, layout, painting or reading the new pixels.
+class BlockRecorder {
+ public:
+  explicit BlockRecorder(BlockHistory* previous = nullptr) : previous_(previous) {}
+
+  bool Match(PixelBlock& block, const SkPixmap& pixels) const {
+    if (!previous_ || pixels.rowBytes() != pixels.info().minRowBytes()) {
+      return false;
+    }
+    const auto bytes = UNSAFE_BUFFERS(
+        base::span(static_cast<const uint8_t*>(pixels.addr()),
+                   pixels.computeByteSize()));
+    block.sample = SamplePlane(bytes);
+    const auto& strips = previous_->strips;
+    const auto it = std::ranges::lower_bound(
+        strips, block.top, {}, &BlockHistory::Strip::top);
+    if (it == strips.end() || it->top != block.top || it->rows != block.rows ||
+        it->sample != block.sample) {
+      return false;
+    }
+    crypto::hash::Hasher hash(crypto::hash::kSha256);
+    HashPlane(hash, bytes, pixels.rowBytes());
+    hash.Finish(block.pixels.emplace());
+    if (!it->compressed || it->pixels != block.pixels) {
+      return false;
+    }
+    block.compressed = it->compressed;
+    block.adler = it->adler;
+    return true;
+  }
+
+  void Record(PixelBlock& block, base::span<const uint8_t> data) {
+    if (!previous_ || next_.size() >= 64 || data.size() > remaining_) {
+      return;
+    }
+    remaining_ -= data.size();
+    if (block.pixels && !block.compressed) {
+      block.compressed = base::MakeRefCounted<base::RefCountedBytes>(data);
+    }
+    next_.push_back(static_cast<const BlockHistory::Strip&>(block));
+  }
+
+  void Commit() {
+    if (previous_) {
+      previous_->strips = std::move(next_);
+    }
+  }
+
+ private:
+  const raw_ptr<BlockHistory> previous_;
+  std::vector<BlockHistory::Strip> next_;
+  size_t remaining_ = 512u << 10;
+};
+
+
 // Takes the image's rows from the top down as they become final.
 class RowEncoder {
  public:
   virtual ~RowEncoder() = default;
   // The next `rows` rows of the pixmap are final.
-  virtual base::expected<void, std::string> Append(int rows) {
+  virtual base::expected<void, std::string> Append(const SkPixmap& whole,
+                                                   int rows) {
     return base::unexpected("this encoder requires explicit pixel blocks");
   }
   // Every row has been appended; produce the file -- or, when the encoder
   // was given an open file, write the rest of it there and return nothing.
   virtual base::expected<Bytes, std::string> Finish() = 0;
   // How many rows, from the top, the encoder is finished with: rows below
-  // this may be released. JPEG consumes rows in Append(), PNG in
-  // AppendBlock(); lossy WebP may hold one back, and lossless WebP reads the
+  // this may be released. PNG and JPEG consume each completed block.
+  // Lossy WebP may hold one row back, and lossless WebP reads the
   // whole picture at once and consumes nothing until Finish().
   virtual int consumed_rows() const = 0;
   // The encoded image's size once Finish() has run, held or written.
   size_t written() const { return written_; }
 
-  // Block encoding: rows in independent runs, each of which any thread may
-  // encode, appended in order afterwards. An encoder that can returns true
-  // here; the stream then hands each raster thread's strip to EncodeBlock()
-  // on that thread, the moment it is rastered, and calls AppendBlock() in
-  // row order from the thread that owns the output. The supplied pixmap holds
-  // only that block, at its first_row in the output. Its storage must survive
-  // EncodeBlock(), but is no longer needed by AppendBlock(). JPEG's entropy
-  // coder and WebP's frame carry state from row to row and cannot do this.
-  virtual bool SupportsBlocks() const { return false; }
+  // Zero means sequential input. Otherwise independent blocks start on a
+  // multiple of this many rows. Each worker may release its pixels as soon
+  // as EncodeBlock returns. Only the owning thread calls AppendBlock.
+  virtual int BlockAlignment(bool whole_image, int strip_rows) const {
+    return 0;
+  }
   virtual base::expected<std::unique_ptr<EncodedBlock>, std::string>
   EncodeBlock(int first_row, const SkPixmap& pixels) {
     return base::unexpected("this encoder does not encode blocks");
@@ -461,24 +696,27 @@ class RowEncoder {
 // chromium's zlib hashes and checksums with SIMD, which is most of why one
 // thread is already faster than before.
 class PngBlockEncoder final : public RowEncoder {
+  using History = ImageBuffers::BlockHistory;
+
  public:
   static base::expected<std::unique_ptr<RowEncoder>, std::string> Make(
       const SkPixmap& whole,
       bool opaque,
-      base::File output) {
+      base::File output,
+      History* history) {
     if (whole.colorType() != kBGRA_8888_SkColorType &&
         whole.colorType() != kRGBA_8888_SkColorType) {
       return base::unexpected("the png encoder needs 32-bit pixels");
     }
     auto encoder = base::WrapUnique(
-        new PngBlockEncoder(whole, opaque, std::move(output)));
+        new PngBlockEncoder(whole, opaque, std::move(output), history));
     if (auto started = encoder->WriteHeader(); !started.has_value()) {
       return base::unexpected(started.error());
     }
     return std::unique_ptr<RowEncoder>(std::move(encoder));
   }
 
-  bool SupportsBlocks() const override { return true; }
+  int BlockAlignment(bool, int) const override { return 1; }
 
   // Any thread. The supplied pixels can belong to a worker's strip surface;
   // first_row is their destination in the output, not their address here.
@@ -492,46 +730,79 @@ class PngBlockEncoder final : public RowEncoder {
       return base::unexpected("png block rows are out of range");
     }
     auto block = std::make_unique<Block>();
-    block->first_row = first_row;
+    block->top = first_row;
     block->rows = rows;
+    const size_t pixel_bytes = static_cast<size_t>(whole_.width()) * bpp_;
+    const size_t row_bytes = 1 + pixel_bytes;
+    block->raw_bytes = row_bytes * static_cast<size_t>(rows);
+    if (history_.Match(*block, pixels)) {
+      return std::unique_ptr<EncodedBlock>(std::move(block));
+    }
+
+    if (adaptive_) {
+      if (auto encoded = png::TryCompress(pixels, opaque_)) {
+        block->chunk = std::move(encoded->chunk);
+        block->adler = encoded->adler;
+        FrameChunk("IDAT", block->chunk);
+        return std::unique_ptr<EncodedBlock>(std::move(block));
+      }
+    }
 
     z_stream stream = {};
     if (deflateInit2(&stream, kLevel, Z_DEFLATED, /*windowBits=*/-15,
                      /*memLevel=*/8, Z_DEFAULT_STRATEGY) != Z_OK) {
       return base::unexpected("could not start the png deflate stream");
     }
-    // The row being filtered, the unfiltered row above it, and the
-    // filtered scanline that goes to deflate: a filter byte and then the
-    // pixels, `bpp` bytes each.
-    const size_t pixel_bytes = static_cast<size_t>(whole_.width()) * bpp_;
-    const size_t row_bytes = 1 + pixel_bytes;
-    std::vector<uint8_t> rows_raw(2 * pixel_bytes);
-    base::span<uint8_t> current = base::span(rows_raw).first(pixel_bytes);
-    base::span<uint8_t> previous =
-        base::span(rows_raw).subspan(pixel_bytes, pixel_bytes);
     std::vector<uint8_t> scanline(row_bytes);
-    // Unpremultiplied RGBA for an image with alpha, converted a row at a
-    // time; an opaque image's pixels are packed straight from the bitmap.
-    std::vector<uint8_t> unpremultiplied;
-    if (!opaque_) {
-      unpremultiplied.resize(static_cast<size_t>(whole_.width()) * 4);
-    }
-    // Most screenshot strips compress to a few KB. Sizing this from the raw
-    // pixels zero-filled and retained hundreds of KB per in-flight block,
-    // even after resize() reduced its size. Start small and grow only when
-    // deflate actually fills the buffer; noisy images still have no size cap.
+    const size_t stride = static_cast<size_t>(whole_.width()) * 4;
+    const SkImageInfo rgba = SkImageInfo::Make(
+        whole_.width(), 1, kRGBA_8888_SkColorType, kUnpremul_SkAlphaType);
+    // Only alpha needs two unpremultiplied rows. Let Skia write directly
+    // into the next one, keeping the other for the Up predictor.
+    std::vector<uint8_t> current(opaque_ ? 0 : stride);
+    std::vector<uint8_t> previous(opaque_ ? 0 : stride);
+    base::span<const uint8_t> above;
+    bool repeated = false;
+    // Most strips only need a few KB. Let deflate touch the destination
+    // once and expose only the prefix it actually wrote.
     const size_t pixel_capacity =
         row_bytes * static_cast<size_t>(rows) / 2 + 1024;
-    block->deflate.resize(std::min(size_t{64} << 10, pixel_capacity));
-    stream.next_out = block->deflate.data();
-    stream.avail_out = static_cast<uInt>(block->deflate.size());
+    size_t capacity = std::min(size_t{64} << 10, pixel_capacity);
+    block->chunk = base::HeapArray<uint8_t>::Uninit(capacity + kFramingBytes);
+    stream.next_out = block->chunk.subspan(8u).data();
+    stream.avail_out = static_cast<uInt>(capacity);
     uLong adler = adler32(0L, Z_NULL, 0);
+    // Give zlib two dictionary windows (plus lookahead) to discover real
+    // matches. A repeated texture can have perfectly uniform residuals.
+    const int probe_row = static_cast<int>(((64u << 10) + 512) / row_bytes);
 
     for (int row = 0; row < rows; ++row) {
-      PackRow(pixels, row, current, unpremultiplied);
-      // Sub on the block's first row, Up on the rest: the previous row is
-      // this block's own or does not exist.
-      FilterRow(row == 0, current, previous, scanline);
+      // SAFETY: EncodeBlock checked that this is a 32-bit pixmap and the
+      // row lies inside the supplied block. Ignore any padding at the end.
+      const auto raw = UNSAFE_BUFFERS(
+          base::span(static_cast<const uint8_t*>(pixels.addr(0, row)), stride));
+      scanline[0] = row == 0 ? 1 : 2;
+      auto out = base::span(scanline).subspan(1u);
+      if (!above.empty() && raw == above) {
+        if (!repeated) {
+          std::ranges::fill(out, 0);
+        }
+        repeated = true;
+      } else {
+        repeated = false;
+        if (opaque_) {
+          png::FilterRgb(raw, above, out, bgra_);
+        } else {
+          if (!pixels.readPixels(rgba, current.data(), stride, 0, row)) {
+            deflateEnd(&stream);
+            return base::unexpected("could not unpremultiply the PNG row");
+          }
+          png::FilterRgba(current, base::span(previous).first(row ? stride : 0),
+                          out);
+          current.swap(previous);
+        }
+      }
+      above = raw;
       adler = adler32(adler, scanline.data(), static_cast<uInt>(row_bytes));
       stream.next_in = scanline.data();
       stream.avail_in = static_cast<uInt>(row_bytes);
@@ -549,18 +820,36 @@ class PngBlockEncoder final : public RowEncoder {
         }
         // Once the small buffer fills, jump to the pixel-based estimate.
         // Noise must not pay for doubling through every intermediate size.
-        const size_t used = block->deflate.size() - stream.avail_out;
-        block->deflate.resize(
-            std::max(block->deflate.size() * 2, pixel_capacity));
-        stream.next_out = base::span(block->deflate).subspan(used).data();
-        stream.avail_out = static_cast<uInt>(block->deflate.size() - used);
+        const size_t used = capacity - stream.avail_out;
+        capacity = std::max(capacity * 2, pixel_capacity);
+        auto larger =
+            base::HeapArray<uint8_t>::Uninit(capacity + kFramingBytes);
+        larger.subspan(8u, used).copy_from(block->chunk.subspan(8u, used));
+        block->chunk = std::move(larger);
+        stream.next_out = block->chunk.subspan(8u + used).data();
+        stream.avail_out = static_cast<uInt>(capacity - used);
       }
-      std::swap(current, previous);
+      if (row == probe_row && adaptive_ && opaque_ && row + 1 < rows &&
+          block->raw_bytes >= (256u << 10) && stream.avail_out > (32u << 10) &&
+          stream.total_out * 10 >= stream.total_in * 9 &&
+          NoisyTail(pixels, row + 1)) {
+        // The input is consumed and there is room to flush the current
+        // block. Z_BUF_ERROR simply leaves the old parameters in place.
+        const int changed =
+            deflateParams(&stream, Z_NO_COMPRESSION, Z_DEFAULT_STRATEGY);
+        if (changed != Z_OK && changed != Z_BUF_ERROR) {
+          deflateEnd(&stream);
+          return base::unexpected("could not change the png deflate level");
+        }
+      }
     }
-    block->deflate.resize(block->deflate.size() - stream.avail_out);
+    const size_t size = block->chunk.size() - stream.avail_out;
+    block->chunk = std::move(block->chunk).take_first(size);
     deflateEnd(&stream);
+    // Finish the CRC here while the data is hot. The writer only appends
+    // complete chunks in order, including on a hit from the previous image.
+    FrameChunk("IDAT", block->chunk);
     block->adler = static_cast<uint32_t>(adler);
-    block->raw_bytes = row_bytes * static_cast<size_t>(rows);
     return std::unique_ptr<EncodedBlock>(std::move(block));
   }
 
@@ -568,12 +857,16 @@ class PngBlockEncoder final : public RowEncoder {
   base::expected<void, std::string> AppendBlock(
       std::unique_ptr<EncodedBlock> encoded) override {
     auto* block = static_cast<Block*>(encoded.get());
-    if (block->first_row != consumed_) {
+    if (block->top != consumed_) {
       return base::unexpected("png blocks were appended out of order");
     }
-    if (!WriteChunk("IDAT", block->deflate)) {
+    const base::span<const uint8_t> data =
+        block->compressed ? base::span(block->compressed->as_vector())
+                      : base::span<const uint8_t>(block->chunk);
+    if (!writer_.Append(data)) {
       return base::unexpected("could not write the png data");
     }
+    history_.Record(*block, data);
     adler_ = adler32_combine(adler_, block->adler,
                              static_cast<z_off_t>(block->raw_bytes));
     consumed_ += block->rows;
@@ -594,16 +887,14 @@ class PngBlockEncoder final : public RowEncoder {
     if (!WriteChunk("IDAT", tail) || !WriteChunk("IEND", {})) {
       return base::unexpected("could not finish the png");
     }
+    history_.Commit();
     written_ = writer_.size();
     return writer_.Finish();
   }
 
  private:
-  struct Block final : public EncodedBlock {
-    int first_row = 0;
-    int rows = 0;
-    std::vector<uint8_t> deflate;
-    uint32_t adler = 0;
+  struct Block final : PixelBlock {
+    base::HeapArray<uint8_t> chunk;
     size_t raw_bytes = 0;
   };
 
@@ -614,12 +905,43 @@ class PngBlockEncoder final : public RowEncoder {
   // times the work.
   static constexpr int kLevel = 1;
 
-  PngBlockEncoder(const SkPixmap& whole, bool opaque, base::File output)
+  // A noisy header may be followed by flat text. Sample the remaining
+  // Up-filtered RGB deltas before switching to stored blocks. For N uniform
+  // bytes the expected number of equal pairs is N*(N-1)/(2*256).
+  static bool NoisyTail(const SkPixmap& pixels, int first) {
+    constexpr int kRows = 16;
+    constexpr int kColumns = 32;
+    constexpr unsigned kSamples = kRows * kColumns * 3;
+    std::array<unsigned, 256> counts{};
+    unsigned pairs = 0;
+    for (int j = 0; j < kRows; ++j) {
+      const int y =
+          first + (pixels.height() - first) * (2 * j + 1) / (2 * kRows);
+      for (int i = 0; i < kColumns; ++i) {
+        const int x = static_cast<int>(int64_t{pixels.width()} * (2 * i + 1) /
+                                       (2 * kColumns));
+        const uint32_t pixel = *pixels.addr32(x, y);
+        const uint32_t above = *pixels.addr32(x, y - 1);
+        for (int shift = 0; shift < 24; shift += 8) {
+          const auto delta =
+              static_cast<uint8_t>((pixel >> shift) - (above >> shift));
+          pairs += counts[delta]++;
+        }
+      }
+    }
+    return pairs < kSamples * (kSamples + 128) / 512;
+  }
+
+  PngBlockEncoder(const SkPixmap& whole,
+                  bool opaque,
+                  base::File output,
+                  History* history)
       : whole_(whole),
         opaque_(opaque),
         bpp_(opaque ? 3 : 4),
         bgra_(whole.colorType() == kBGRA_8888_SkColorType),
-        writer_(EncodedCapacity(whole), std::move(output)) {}
+        writer_(EncodedCapacity(whole), std::move(output)),
+        history_(history) {}
 
   base::expected<void, std::string> WriteHeader() {
     static constexpr uint8_t kSignature[8] = {0x89, 'P',  'N',  'G',
@@ -644,24 +966,23 @@ class PngBlockEncoder final : public RowEncoder {
     return base::ok();
   }
 
-  // One chunk: length, type, data, CRC over type and data.
+  // Length and type precede the payload. Its CRC includes the type.
+  static constexpr size_t kFramingBytes = png::kFramingBytes;
+  static void FrameChunk(const char (&type)[5], base::span<uint8_t> chunk) {
+    const auto length = static_cast<uint32_t>(chunk.size() - kFramingBytes);
+    WriteBigEndian(chunk.first(4u), length);
+    chunk.subspan(4u, 4u).copy_from(base::as_byte_span(type).first(4u));
+    const auto crc = crc32(0, chunk.subspan(4u).data(), length + 4);
+    WriteBigEndian(chunk.last(4u), static_cast<uint32_t>(crc));
+  }
+
   bool WriteChunk(const char (&type)[5], base::span<const uint8_t> data) {
-    uint8_t head[8];
-    WriteBigEndian(base::span(head).first(4u),
-                   static_cast<uint32_t>(data.size()));
-    base::span(head).subspan(4u, 4u).copy_from(
-        base::as_byte_span(type).first(4u));
-    uLong crc = crc32(0L, Z_NULL, 0);
-    crc = crc32(crc, base::span(head).subspan(4u, 4u).data(), 4);
-    // Not for an empty chunk: crc32() with a null buffer hands back the
-    // initial value rather than the running one.
-    if (!data.empty()) {
-      crc = crc32(crc, data.data(), static_cast<uInt>(data.size()));
-    }
-    uint8_t tail[4];
-    WriteBigEndian(base::span(tail), static_cast<uint32_t>(crc));
-    return writer_.Append(head) && writer_.Append(data) &&
-           writer_.Append(tail);
+    // Only the fixed framing chunks come through here. IHDR is the largest.
+    std::array<uint8_t, kFramingBytes + 13> storage;
+    auto chunk = base::span(storage).first(data.size() + kFramingBytes);
+    chunk.subspan(8u, data.size()).copy_from(data);
+    FrameChunk(type, chunk);
+    return writer_.Append(chunk);
   }
 
   static void WriteBigEndian(base::span<uint8_t> out, uint32_t value) {
@@ -671,103 +992,34 @@ class PngBlockEncoder final : public RowEncoder {
     out[3] = static_cast<uint8_t>(value);
   }
 
-  // Row `y` of the pixmap as PNG wants it -- RGB, or unpremultiplied RGBA --
-  // into `out`, `bpp_` bytes a pixel.
-  void PackRow(const SkPixmap& pixels,
-               int y,
-               base::span<uint8_t> out,
-               std::vector<uint8_t>& unpremultiplied) const {
-    const size_t width = static_cast<size_t>(whole_.width());
-    const uint8_t* source = nullptr;
-    if (opaque_) {
-      source = static_cast<const uint8_t*>(pixels.addr(0, y));
-    } else {
-      SkPixmap row;
-      const SkImageInfo info =
-          SkImageInfo::Make(static_cast<int>(width), 1,
-                            kRGBA_8888_SkColorType, kUnpremul_SkAlphaType);
-      if (!pixels.extractSubset(
-              &row, SkIRect::MakeXYWH(0, y, whole_.width(), 1)) ||
-          !row.readPixels(info, unpremultiplied.data(), width * 4)) {
-        std::ranges::fill(unpremultiplied, 0);
-      }
-      source = unpremultiplied.data();
-      out.copy_from(unpremultiplied);
-      return;
-    }
-    // SAFETY: `source` addresses one row of the pixmap, or the row-sized
-    // buffer just filled, `width` pixels of four bytes each.
-    const base::span<const uint8_t> source_pixels =
-        UNSAFE_BUFFERS(base::span(source, width * 4));
-    // Opaque rows are always RGB. Keep the strides and channel order fixed
-    // inside each loop so the compiler can vectorize the 4-to-3 byte pack.
-    if (bgra_) {
-      for (size_t x = 0; x < width; ++x) {
-        out[3 * x] = source_pixels[4 * x + 2];
-        out[3 * x + 1] = source_pixels[4 * x + 1];
-        out[3 * x + 2] = source_pixels[4 * x];
-      }
-    } else {
-      for (size_t x = 0; x < width; ++x) {
-        out[3 * x] = source_pixels[4 * x];
-        out[3 * x + 1] = source_pixels[4 * x + 1];
-        out[3 * x + 2] = source_pixels[4 * x + 2];
-      }
-    }
-  }
-
-  // One packed row as a filtered scanline: the filter byte, then the row
-  // with Sub (`first`, against its own pixels) or Up (against `previous`)
-  // applied.
-  void FilterRow(bool first,
-                 base::span<const uint8_t> row,
-                 base::span<const uint8_t> previous,
-                 base::span<uint8_t> scanline) const {
-    base::span<uint8_t> out = scanline.subspan(1u);
-    if (first) {
-      scanline[0] = 1;
-      out.first(bpp_).copy_from(row.first(bpp_));
-      for (size_t i = bpp_; i < row.size(); ++i) {
-        out[i] = static_cast<uint8_t>(row[i] - row[i - bpp_]);
-      }
-    } else {
-      scanline[0] = 2;
-      for (size_t i = 0; i < row.size(); ++i) {
-        out[i] = static_cast<uint8_t>(row[i] - previous[i]);
-      }
-    }
-  }
-
   const SkPixmap whole_;
   const bool opaque_;
   const size_t bpp_;
   const bool bgra_;
   Bytes::Writer writer_;
+  const bool adaptive_ = EnvInt("SHOT_PNG_ADAPTIVE", 1) != 0;
+  BlockRecorder history_;
   int consumed_ = 0;
   uLong adler_ = 1;
 };
 
-// JPEG straight through libjpeg-turbo, a row at a time.
-//
-// Not skia's encoder, because that one always turns on optimize_coding -- a
-// second Huffman pass over the whole image, for which libjpeg buffers every
-// coefficient: three bytes a pixel, 177 MB for a 1440 x 40944 page, held
-// until the last row.
+// Encode independent JPEG restart intervals when the strips line up with
+// MCU rows. Otherwise feed one scan in order. Both paths use libjpeg-turbo
+// with the standard Huffman tables. Optimising the tables would buffer every
+// coefficient until the last row (177 MB for a 1440 x 40944 page).
 class JpegRowEncoder final : public RowEncoder {
  public:
   static base::expected<std::unique_ptr<RowEncoder>, std::string> Make(
       const SkPixmap& whole,
       int quality,
-      base::File output) {
+      base::File output,
+      BlockHistory* history) {
     if (whole.colorType() != kBGRA_8888_SkColorType &&
         whole.colorType() != kRGBA_8888_SkColorType) {
       return base::unexpected("the jpeg encoder needs 32-bit pixels");
     }
     auto encoder =
-        base::WrapUnique(new JpegRowEncoder(whole, std::move(output)));
-    if (!encoder->Start(quality)) {
-      return base::unexpected("could not start the jpeg encoder");
-    }
+        base::WrapUnique(new JpegRowEncoder(whole, quality, std::move(output), history));
     return std::unique_ptr<RowEncoder>(std::move(encoder));
   }
 
@@ -777,7 +1029,89 @@ class JpegRowEncoder final : public RowEncoder {
     }
   }
 
-  base::expected<void, std::string> Append(int rows) override {
+  // libjpeg's default 4:2:0 interleaved scans have one 16x16 MCU per
+  // chroma block. At a restart all DC predictors reset and the previous
+  // bitstream is byte-aligned. This is also how each new encoder starts.
+  int BlockAlignment(bool whole_image, int strip_rows) const override {
+    const int rows = std::min(strip_rows, whole_.height());
+    const int mcus = ((whole_.width() + 15) / 16) * ((rows + 15) / 16);
+    if (!whole_image || mcus > 65535 ||
+        (rows != whole_.height() && rows % 16 != 0) ||
+        static_cast<int64_t>(whole_.width()) * whole_.height() < 64 * 1024 ||
+        whole_.height() < 96 || EnvInt("SHOT_JPEG_BLOCKS", 1) == 0) {
+      return 0;
+    }
+    return 16;
+  }
+
+  base::expected<std::unique_ptr<EncodedBlock>, std::string> EncodeBlock(
+      int first_row,
+      const SkPixmap& pixels) override {
+    auto block = std::make_unique<Block>();
+    block->top = first_row;
+    block->rows = pixels.height();
+    if (history_.Match(*block, pixels)) {
+      return std::unique_ptr<EncodedBlock>(std::move(block));
+    }
+    JpegRowEncoder part(pixels, quality_, base::File(), nullptr);
+    if (!part.Start(0) || !part.WriteHeaders(/*keep=*/false)) {
+      return base::unexpected("could not start the jpeg scan");
+    }
+    auto result = part.Append(pixels, pixels.height());
+    if (!result.has_value()) {
+      return base::unexpected(result.error());
+    }
+    auto data = part.Finish();
+    if (!data.has_value()) {
+      return base::unexpected(data.error());
+    }
+    block->scan = std::move(*data);
+    return std::unique_ptr<EncodedBlock>(std::move(block));
+  }
+
+  base::expected<void, std::string> AppendBlock(
+      std::unique_ptr<EncodedBlock> encoded) override {
+    auto* block = static_cast<Block*>(encoded.get());
+    const base::span<const uint8_t> data = block->compressed ? base::span(block->compressed->as_vector()) : block->scan.span();
+    const bool last = consumed_ + block->rows == whole_.height();
+    if (block->top != consumed_ || block->rows <= 0 ||
+        consumed_ + block->rows > whole_.height() ||
+        (!last && block->rows % 16 != 0) || data.size() < 2 ||
+        data[data.size() - 2] != 0xff || data.back() != JPEG_EOI) {
+      return base::unexpected("invalid jpeg interval");
+    }
+    if (consumed_ == 0) {
+      interval_rows_ = block->rows;
+      if (!Start(last ? 0 : interval_rows_ / 16) ||
+          !WriteHeaders(/*keep=*/true)) {
+        return base::unexpected("could not write the jpeg header");
+      }
+    } else {
+      if (block->rows > interval_rows_ ||
+          (!last && block->rows != interval_rows_)) {
+        return base::unexpected("unequal jpeg intervals");
+      }
+      const uint8_t restart[] = {
+          0xff, static_cast<uint8_t>(JPEG_RST0 + (restart_++ & 7))};
+      if (!writer_.Append(restart)) {
+        return base::unexpected("could not write a jpeg restart");
+      }
+    }
+    // Each worker finished its scan, including pad bits and an EOI.
+    // Only the last EOI belongs in the concatenated image.
+    if (!writer_.Append(last ? data : data.first(data.size() - 2))) {
+      return base::unexpected("could not write the jpeg scan");
+    }
+    history_.Record(*block, data);
+    consumed_ += block->rows;
+    return base::ok();
+  }
+
+  base::expected<void, std::string> Append(const SkPixmap& whole,
+                                           int rows) override {
+    if (!started_ && !Start(0)) {
+      return base::unexpected("could not start the jpeg encoder");
+    }
     if (setjmp(error_.jump)) {
       return base::unexpected("the jpeg encoder failed on the image's rows");
     }
@@ -785,7 +1119,7 @@ class JpegRowEncoder final : public RowEncoder {
       // libjpeg reads the row and does not write it, but its API predates
       // const.
       JSAMPROW row = static_cast<JSAMPROW>(
-          const_cast<void*>(whole_.addr(0, consumed_ + r)));
+          const_cast<void*>(whole.addr(0, consumed_ + r)));
       if (jpeg_write_scanlines(&info_, &row, 1) != 1) {
         return base::unexpected("the jpeg encoder rejected a row");
       }
@@ -797,15 +1131,24 @@ class JpegRowEncoder final : public RowEncoder {
   int consumed_rows() const override { return consumed_; }
 
   base::expected<Bytes, std::string> Finish() override {
-    if (setjmp(error_.jump)) {
-      return base::unexpected("the jpeg encoder failed to finish");
+    if (!started_ || consumed_ != whole_.height()) {
+      return base::unexpected("the jpeg encoder did not receive every row");
     }
-    jpeg_finish_compress(&info_);
+    if (!interval_rows_) {
+      if (setjmp(error_.jump)) {
+        return base::unexpected("the jpeg encoder failed to finish");
+      }
+      jpeg_finish_compress(&info_);
+    }
+    history_.Commit();
     written_ = writer_.size();
     return writer_.Finish();
   }
 
  private:
+  struct Block final : PixelBlock {
+    Bytes scan;
+  };
   struct ErrorManager {
     jpeg_error_mgr pub;
     jmp_buf jump;
@@ -816,8 +1159,11 @@ class JpegRowEncoder final : public RowEncoder {
   };
   static constexpr size_t kChunk = 64 << 10;
 
-  JpegRowEncoder(const SkPixmap& whole, base::File output)
-      : whole_(whole), writer_(EncodedCapacity(whole), std::move(output)) {}
+  JpegRowEncoder(const SkPixmap& whole, int quality, base::File output, BlockHistory* history)
+      : whole_(whole),
+        quality_(quality),
+        writer_(EncodedCapacity(whole), std::move(output)),
+        history_(history) {}
 
   static void OnError(j_common_ptr info) {
     longjmp(reinterpret_cast<ErrorManager*>(info->err)->jump, 1);
@@ -832,7 +1178,7 @@ class JpegRowEncoder final : public RowEncoder {
     // libjpeg's contract: the whole buffer is full, regardless of
     // free_in_buffer.
     auto* self = reinterpret_cast<Destination*>(info->dest)->self;
-    if (!self->writer_.Append(self->chunk_)) {
+    if (!self->writer_.Append(self->chunk_.as_span())) {
       OnError(reinterpret_cast<j_common_ptr>(info));
     }
     InitDestination(info);
@@ -841,13 +1187,34 @@ class JpegRowEncoder final : public RowEncoder {
   static void TermDestination(j_compress_ptr info) {
     auto* self = reinterpret_cast<Destination*>(info->dest)->self;
     const size_t used = kChunk - self->destination_.pub.free_in_buffer;
-    if (!self->writer_.Append(base::span(self->chunk_).first(used))) {
+    if (!self->writer_.Append(self->chunk_.first(used))) {
       OnError(reinterpret_cast<j_common_ptr>(info));
     }
   }
 
-  bool Start(int quality) {
-    chunk_.resize(kChunk);
+  // The first scanline call emits the frame and scan headers before reading
+  // any input (jcapistd.c). Keep the full image header on the consumer, and
+  // rewind each worker's private buffer to discard its local header. No
+  // parsing or patching the compressed bytes, and no dummy pixels.
+  bool WriteHeaders(bool keep) {
+    if (setjmp(error_.jump)) {
+      return false;
+    }
+    const size_t before = destination_.pub.free_in_buffer;
+    jpeg_write_scanlines(&info_, nullptr, 0);
+    if (destination_.pub.free_in_buffer >= before || writer_.size() != 0) {
+      return false;
+    }
+    if (keep) {
+      TermDestination(&info_);
+    } else {
+      InitDestination(&info_);
+    }
+    return true;
+  }
+
+  bool Start(int restart_rows) {
+    chunk_ = base::HeapArray<uint8_t>::Uninit(kChunk);
     info_.err = jpeg_std_error(&error_.pub);
     error_.pub.error_exit = &OnError;
     error_.pub.output_message = &OnMessage;
@@ -868,7 +1235,8 @@ class JpegRowEncoder final : public RowEncoder {
                                ? JCS_EXT_BGRA
                                : JCS_EXT_RGBA;
     jpeg_set_defaults(&info_);
-    jpeg_set_quality(&info_, quality, TRUE);
+    jpeg_set_quality(&info_, quality_, TRUE);
+    info_.restart_in_rows = restart_rows;
     // The defaults leave chroma at 4:2:0, which is what skia's encoder and
     // every browser screenshot use, and the standard Huffman tables. Optimised
     // tables are a second pass over every coefficient, buffered whole --
@@ -884,8 +1252,12 @@ class JpegRowEncoder final : public RowEncoder {
   }
 
   const SkPixmap whole_;
+  const int quality_;
+  int interval_rows_ = 0;
+  int restart_ = 0;
   Bytes::Writer writer_;
-  std::vector<uint8_t> chunk_;
+  BlockRecorder history_;
+  base::HeapArray<uint8_t> chunk_;
   ErrorManager error_ = {};
   Destination destination_ = {};
   jpeg_compress_struct info_ = {};
@@ -893,20 +1265,124 @@ class JpegRowEncoder final : public RowEncoder {
   int consumed_ = 0;
 };
 
-// Row `row` of a libwebp plane, `width` bytes wide.
-// SAFETY: a plane libwebp allocated or imported is `stride` bytes a row for
-// the picture's height, and every caller stays inside that height.
-base::span<uint8_t> PlaneRow(uint8_t* plane, int stride, int row, int width) {
-  return UNSAFE_BUFFERS(
-      base::span(plane + static_cast<size_t>(row) * static_cast<size_t>(stride),
-                 static_cast<size_t>(width)));
+using WebpHistory = ImageBuffers::WebpHistory;
+
+// Both encoders have finished conversion before this point. Check each
+// actual input plane, including odd chroma edges and any alpha channel.
+// Never include row padding or assume that two planes are adjacent.
+std::optional<WebpHistory::Digest> WebpFingerprint(
+    WebpHistory& history,
+    const WebPPicture& p,
+    int quality) {
+  const size_t rows = static_cast<size_t>(p.height);
+  auto plane = [](const uint8_t* ptr, int stride, size_t height) {
+    // SAFETY: the encoder owns a full picture with this many rows and
+    // the caller checks each plane's compact row stride below.
+    return UNSAFE_BUFFERS(
+        base::span(ptr, static_cast<size_t>(stride) * height));
+  };
+  std::array<base::span<const uint8_t>, 4> planes{};
+  if (p.use_argb) {
+    if (p.argb_stride != p.width) {
+      return std::nullopt;
+    }
+    planes[0] = plane(reinterpret_cast<const uint8_t*>(p.argb),
+                      p.argb_stride * 4, rows);
+  } else {
+    if (p.y_stride != p.width || p.uv_stride != (p.width + 1) / 2 ||
+        (p.a && p.a_stride != p.width)) {
+      return std::nullopt;
+    }
+    planes[0] = plane(p.y, p.y_stride, rows);
+    planes[1] = plane(p.u, p.uv_stride, (rows + 1) / 2);
+    planes[2] = plane(p.v, p.uv_stride, (rows + 1) / 2);
+    if (p.a) {
+      planes[3] = plane(p.a, p.a_stride, rows);
+    }
+  }
+
+  // A sample is only a quick reason to decline hashing. Never use it
+  // to accept a match.
+  WebpHistory::Sample sample{p.width, p.height, quality, p.a != nullptr,
+                             SamplePlane(planes[0])};
+  if (history.sample != sample) {
+    history.sample = sample;
+    return std::nullopt;
+  }
+  crypto::hash::Hasher hash(crypto::hash::kSha256);
+  for (size_t i = 0; i < planes.size(); ++i) {
+    if (!planes[i].empty()) {
+      const size_t height = i == 1 || i == 2 ? (rows + 1) / 2 : rows;
+      HashPlane(hash, planes[i], planes[i].size() / height);
+    }
+  }
+  WebpHistory::Digest digest;
+  hash.Finish(digest);
+  return digest;
 }
 
-// libwebp's writer callback, onto a Bytes::Writer in `custom_ptr`.
-int WriteWebp(const uint8_t* data, size_t size, const WebPPicture* picture) {
-  auto* writer = static_cast<Bytes::Writer*>(picture->custom_ptr);
-  // SAFETY: libwebp hands `size` bytes at `data`.
-  return writer->Append(UNSAFE_BUFFERS(base::span(data, size))) ? 1 : 0;
+struct WebpDestination {
+  Bytes::Writer& writer;
+  raw_ptr<WebpHistory> recording;
+
+  static int Write(const uint8_t* data, size_t size, const WebPPicture* picture) {
+    auto* out = static_cast<WebpDestination*>(picture->custom_ptr);
+    // SAFETY: libwebp hands us size bytes at data.
+    const auto bytes = UNSAFE_BUFFERS(base::span(data, size));
+    if (!out->writer.Append(bytes)) {
+      return 0;
+    }
+    if (out->recording) {
+      auto& saved = out->recording->encoded;
+      constexpr size_t kLimit = 256u << 10;
+      if (size <= kLimit - saved.size()) {
+        if (saved.size() + size > saved.capacity()) {
+          saved.reserve(std::min(kLimit, std::max(saved.capacity() * 2,
+                                                 saved.size() + size)));
+        }
+        saved.insert(saved.end(), bytes.begin(), bytes.end());
+      } else {
+        *out->recording = {};
+        out->recording = nullptr;
+      }
+    }
+    return 1;
+  }
+};
+
+base::expected<Bytes, std::string> EncodeWebp(
+    WebPPicture& picture, const WebPConfig& config, Bytes::Writer& writer,
+    WebpHistory* history, size_t& written) {
+  const auto digest = history ? WebpFingerprint(
+      *history, picture, static_cast<int>(config.quality)) : std::nullopt;
+  if (history) {
+    if (digest && history->digest == digest) {
+      if (!writer.Append(history->encoded)) {
+        return base::unexpected("could not write the WebP image");
+      }
+      written = writer.size();
+      return writer.Finish();
+    }
+    history->digest.reset();
+    history->encoded.clear();
+  }
+
+  WebpDestination out{writer, digest ? history : nullptr};
+  picture.writer = &WebpDestination::Write;
+  picture.custom_ptr = &out;
+  if (!(config.lossless ? WebPEncodeLosslessInPlace(&config, &picture)
+                        : WebPEncode(&config, &picture))) {
+    return base::unexpected("could not encode the image as WebP");
+  }
+  written = writer.size();
+  auto bytes = writer.Finish();
+  if (history && written > (256u << 10)) {
+    // Avoid hashing or recording another oversized output on the next call.
+    *history = {};
+  } else if (bytes.has_value() && out.recording) {
+    history->digest = digest;
+  }
+  return bytes;
 }
 
 // Lossy WebP. libwebp encodes from planar YUV, so each band of rows is
@@ -916,9 +1392,10 @@ int WriteWebp(const uint8_t* data, size_t size, const WebPPicture* picture) {
 class WebpLossyRowEncoder final : public RowEncoder {
  public:
   static base::expected<std::unique_ptr<RowEncoder>, std::string>
-  Make(const SkPixmap& whole, bool opaque, int quality, base::File output) {
+  Make(const SkPixmap& whole, bool opaque, int quality, base::File output,
+       WebpHistory* history) {
     auto encoder = base::WrapUnique(
-        new WebpLossyRowEncoder(whole, opaque, quality, std::move(output)));
+        new WebpLossyRowEncoder(whole, opaque, quality, std::move(output), history));
     if (!WebPPictureInit(&encoder->picture_)) {
       return base::unexpected("libwebp is not the version this was built for");
     }
@@ -929,31 +1406,49 @@ class WebpLossyRowEncoder final : public RowEncoder {
     if (!WebPPictureAlloc(&encoder->picture_)) {
       return base::unexpected("could not allocate the WebP picture");
     }
-    encoder->allocated_ = true;
     return std::unique_ptr<RowEncoder>(std::move(encoder));
   }
 
-  ~WebpLossyRowEncoder() override {
-    if (allocated_) {
-      WebPPictureFree(&picture_);
-    }
+  ~WebpLossyRowEncoder() override { WebPPictureFree(&picture_); }
+
+  // Two rows share one chroma row. All strips start on an even row when
+  // the image is a single slice. Across slice boundaries we may need to
+  // retain the last row until the following slice arrives.
+  int BlockAlignment(bool whole_image, int) const override {
+    return whole_image ? 2 : 0;
   }
 
-  base::expected<void, std::string> Append(int rows) override {
-    // Bands are converted in even-row units. An odd row at the end of a band
-    // waits for the next one, unless it is the image's last.
-    row_ += rows;
-    const bool last = row_ == whole_.height();
-    int band_rows = row_ - converted_;
-    if (band_rows % 2 != 0 && !last) {
-      --band_rows;
+  base::expected<std::unique_ptr<EncodedBlock>, std::string> EncodeBlock(
+      int first_row,
+      const SkPixmap& pixels) override {
+    if (!Convert(first_row, pixels)) {
+      return base::unexpected("could not convert the image's rows for WebP");
     }
-    if (band_rows > 0) {
-      if (auto converted = Convert(converted_, band_rows);
-          !converted.has_value()) {
-        return converted;
+    return std::unique_ptr<EncodedBlock>(
+        std::make_unique<Band>(first_row, pixels.height()));
+  }
+
+  base::expected<void, std::string> AppendBlock(
+      std::unique_ptr<EncodedBlock> block) override {
+    const auto& band = static_cast<const Band&>(*block);
+    if (band.top != converted_) {
+      return base::unexpected("WebP bands were appended out of order");
+    }
+    converted_ += band.rows;
+    return base::ok();
+  }
+
+  base::expected<void, std::string> Append(const SkPixmap& whole,
+                                           int rows) override {
+    row_ += rows;
+    const int end = row_ == picture_.height ? row_ : row_ & ~1;
+    if (end > converted_) {
+      SkPixmap band;
+      const auto bounds = SkIRect::MakeLTRB(0, converted_, picture_.width, end);
+      if (!whole.extractSubset(&band, bounds) || !Convert(converted_, band)) {
+        return base::unexpected("could not convert the image's rows for WebP");
       }
-      converted_ += band_rows;
+      converted_ = end;
     }
     return base::ok();
   }
@@ -961,7 +1456,7 @@ class WebpLossyRowEncoder final : public RowEncoder {
   int consumed_rows() const override { return converted_; }
 
   base::expected<Bytes, std::string> Finish() override {
-    if (converted_ != whole_.height()) {
+    if (converted_ != picture_.height) {
       return base::unexpected("the WebP encoder did not receive every row");
     }
     WebPConfig config;
@@ -984,110 +1479,91 @@ class WebpLossyRowEncoder final : public RowEncoder {
     config.lossless = 0;
     config.method = 2;
     config.thread_level = 1;
-    Bytes::Writer writer(EncodedCapacity(whole_), std::move(output_));
-    picture_.writer = &WriteWebp;
-    picture_.custom_ptr = &writer;
-    if (!WebPEncode(&config, &picture_)) {
-      return base::unexpected("could not encode the image as WebP");
-    }
-    written_ = writer.size();
-    return writer.Finish();
+    Bytes::Writer writer(capacity_, std::move(output_));
+    return EncodeWebp(picture_, config, writer, history_, written_);
   }
 
  private:
   WebpLossyRowEncoder(const SkPixmap& whole,
                       bool opaque,
                       int quality,
-                      base::File output)
-      : whole_(whole),
+                      base::File output,
+                      WebpHistory* history)
+      : capacity_(EncodedCapacity(whole)),
         opaque_(opaque),
         quality_(quality),
-        output_(std::move(output)) {}
+        output_(std::move(output)),
+        history_(history) {}
 
-  // Converts rows [from, from + rows) into the picture's planes.
-  base::expected<void, std::string> Convert(int from, int rows) {
-    const int width = whole_.width();
-    // libwebp reads RGBA, and premultiplied pixels have to be undone first;
-    // one readPixels does both.
-    const SkImageInfo band_info = SkImageInfo::Make(
-        width, rows, kRGBA_8888_SkColorType,
-        opaque_ ? kOpaque_SkAlphaType : kUnpremul_SkAlphaType);
-    rgba_.resize(static_cast<size_t>(width) * rows * 4);
-    SkPixmap src;
-    if (!whole_.extractSubset(&src, SkIRect::MakeXYWH(0, from, width, rows)) ||
-        !src.readPixels(band_info, rgba_.data(),
-                        static_cast<size_t>(width) * 4)) {
-      return base::unexpected("could not read the image's rows for WebP");
+  struct Band final : public EncodedBlock {
+    Band(int start, int height) : top(start), rows(height) {}
+    const int top;
+    const int rows;
+  };
+
+  // Each worker writes only its own Y, U, V and optional alpha rows.
+  // No temporary YUV picture and no second copy into the final planes.
+  bool Convert(int top, const SkPixmap& pixels) {
+    if (pixels.width() != picture_.width || !pixels.addr()) {
+      return false;
     }
-    WebPPicture band;
-    if (!WebPPictureInit(&band)) {
-      return base::unexpected("libwebp is not the version this was built for");
+    if (opaque_) {
+      return WebPPictureImport32Rows(
+          &picture_, top, pixels.height(),
+          static_cast<const uint8_t*>(pixels.addr()),
+          static_cast<int>(pixels.rowBytes()),
+          pixels.colorType() == kBGRA_8888_SkColorType);
     }
-    band.width = width;
-    band.height = rows;
-    band.use_argb = 0;
-    if (!WebPPictureImportRGBA(&band, rgba_.data(), width * 4)) {
-      return base::unexpected("could not convert the image's rows for WebP");
-    }
-    for (int r = 0; r < rows; ++r) {
-      PlaneRow(picture_.y, picture_.y_stride, from + r, width)
-          .copy_from(PlaneRow(band.y, band.y_stride, r, width));
-    }
-    const int uv_width = (width + 1) / 2;
-    const int uv_rows = (rows + 1) / 2;
-    const int uv_from = from / 2;
-    for (int r = 0; r < uv_rows; ++r) {
-      PlaneRow(picture_.u, picture_.uv_stride, uv_from + r, uv_width)
-          .copy_from(PlaneRow(band.u, band.uv_stride, r, uv_width));
-      PlaneRow(picture_.v, picture_.uv_stride, uv_from + r, uv_width)
-          .copy_from(PlaneRow(band.v, band.uv_stride, r, uv_width));
-    }
-    if (!opaque_) {
-      // A band whose pixels all happened to be opaque was imported without
-      // an alpha plane; the picture has one regardless.
-      for (int r = 0; r < rows; ++r) {
-        base::span<uint8_t> dst =
-            PlaneRow(picture_.a, picture_.a_stride, from + r, width);
-        if (band.a) {
-          dst.copy_from(PlaneRow(band.a, band.a_stride, r, width));
-        } else {
-          std::ranges::fill(dst, 0xff);
-        }
+
+    // Skia's unpremultiplication is part of the output contract. Bound
+    // the temporary RGBA to a few chroma rows even for very tall strips.
+    constexpr int kBatch = 16;
+    const int stride = picture_.width * 4;
+    auto rgba = base::HeapArray<uint8_t>::Uninit(
+        static_cast<size_t>(stride) * std::min(kBatch, pixels.height()));
+    for (int y = 0; y < pixels.height(); y += kBatch) {
+      const int rows = std::min(kBatch, pixels.height() - y);
+      const SkImageInfo info = SkImageInfo::Make(
+          picture_.width, rows, kRGBA_8888_SkColorType, kUnpremul_SkAlphaType);
+      if (!pixels.readPixels(info, rgba.data(), stride, 0, y) ||
+          !WebPPictureImport32Rows(&picture_, top + y, rows, rgba.data(),
+                                   stride, /*bgra=*/false)) {
+        return false;
       }
     }
-    WebPPictureFree(&band);
-    return base::ok();
+    return true;
   }
 
-  const SkPixmap whole_;
+  const size_t capacity_;
   const bool opaque_;
   const int quality_;
   base::File output_;
+  const raw_ptr<WebpHistory> history_;
   WebPPicture picture_ = {};
-  bool allocated_ = false;
   int row_ = 0;
   int converted_ = 0;
-  std::vector<uint8_t> rgba_;
 };
 
-// Lossless WebP. libwebp's lossless encoder needs the whole picture, so this
-// is the one encoder that holds every row until the end -- and its own working
-// copies on top, which is why lossless is the expensive way to ask for a tall
-// page. The rows are handed over in place rather than copied.
+// Lossless WebP needs the whole picture. Once all strips have joined, the
+// encoder has exclusive access and can transform the raster in place.
 class WebpLosslessRowEncoder final : public RowEncoder {
  public:
-  WebpLosslessRowEncoder(const SkPixmap& whole,
+  WebpLosslessRowEncoder(WindowedBitmap& bitmap,
+                         const SkPixmap& whole,
                          bool opaque,
                          int quality,
-                         base::File output)
-      : whole_(whole),
+                         base::File output,
+                         WebpHistory* history)
+      : bitmap_(&bitmap),
+        whole_(whole),
         opaque_(opaque),
         quality_(quality),
-        output_(std::move(output)) {}
+        output_(std::move(output)),
+        history_(history) {}
 
   int consumed_rows() const override { return 0; }
 
-  base::expected<void, std::string> Append(int rows) override {
+  base::expected<void, std::string> Append(const SkPixmap&, int rows) override {
     // libwebp reads 0xAARRGGBB words: BGRA bytes, unpremultiplied. The rows
     // are ours, so they are converted where they are, a row at a time.
     const SkImageInfo row_info = SkImageInfo::Make(
@@ -1139,47 +1615,59 @@ class WebpLosslessRowEncoder final : public RowEncoder {
     picture.use_argb = 1;
     picture.argb = static_cast<uint32_t*>(const_cast<void*>(whole_.addr()));
     picture.argb_stride = static_cast<int>(whole_.rowBytes() / 4);
-    Bytes::Writer writer(EncodedCapacity(whole_), std::move(output_));
-    picture.writer = &WriteWebp;
-    picture.custom_ptr = &writer;
-    // The picture's pixels are not libwebp's to free; nothing here calls
-    // WebPPictureFree because WebPPictureAlloc was never called.
-    if (!WebPEncode(&config, &picture)) {
-      return base::unexpected("could not encode the image as WebP");
+    // The final entropy pass is the last reader of each literal row. Give
+    // back complete input pages before committing more pages for the output.
+    WebPConsumedRows consumed = {
+        bitmap_.get(), [](void* context, int end) {
+          static_cast<WindowedBitmap*>(context)->ReleaseRows(end);
+        }};
+    if (!bitmap_->retained()) {
+      picture.user_data = &consumed;
     }
-    written_ = writer.size();
-    return writer.Finish();
+    Bytes::Writer writer(EncodedCapacity(whole_), std::move(output_));
+    return EncodeWebp(picture, config, writer, history_, written_);
   }
 
  private:
+  const raw_ptr<WindowedBitmap> bitmap_;
   const SkPixmap whole_;
   const bool opaque_;
   const int quality_;
   base::File output_;
+  const raw_ptr<WebpHistory> history_;
   int row_ = 0;
   std::vector<uint8_t> row_buffer_;
 };
 
 base::expected<std::unique_ptr<RowEncoder>, std::string> MakeRowEncoder(
-    const SkPixmap& whole,
+    WindowedBitmap& bitmap,
     const ScreenshotRequest& request,
     bool opaque,
     int quality,
-    base::File output) {
+    base::File output,
+    ImageBuffers& buffers) {
+  // PNG, JPEG and lossy WebP only need the image description here. Each block
+  // supplies its pixels. Mark the pixmap opaque when promised so that PNG
+  // writes RGB and WebP can skip the alpha plane.
+  SkPixmap whole = bitmap.pixmap();
+  if (opaque) {
+    whole.reset(whole.info().makeAlphaType(kOpaque_SkAlphaType), whole.addr(),
+                whole.rowBytes());
+  }
   if (request.type == "png") {
-    return PngBlockEncoder::Make(whole, opaque, std::move(output));
+    return PngBlockEncoder::Make(whole, opaque, std::move(output), buffers.blocks.get());
   }
   if (request.type == "jpeg") {
-    return JpegRowEncoder::Make(whole, quality, std::move(output));
+    return JpegRowEncoder::Make(whole, quality, std::move(output), buffers.blocks.get());
   }
   if (request.type == "webp") {
     // quality 100 is lossless, as it is for gfx::WebpCodec.
     if (quality >= 100) {
       return std::unique_ptr<RowEncoder>(std::make_unique<WebpLosslessRowEncoder>(
-          whole, opaque, quality, std::move(output)));
+          bitmap, whole, opaque, quality, std::move(output), buffers.webp.get()));
     }
     return WebpLossyRowEncoder::Make(whole, opaque, quality,
-                                     std::move(output));
+                                     std::move(output), buffers.webp.get());
   }
   return base::unexpected("unsupported image type: " + request.type);
 }
@@ -1210,6 +1698,67 @@ float FilterOutset(const cc::PaintFilter* filter) {
   return static_cast<float>(outset);
 }
 
+// A rotated backdrop samples an axis-aligned snapshot in device space. If
+// the strip clips that snapshot, its local resampling grid can change even
+// away from the clip. Replay only the matrix stack, and only for lists that
+// actually read a backdrop. No layer, image or clip needs to be rastered.
+void ExpandBackdropReach(const cc::PaintOpBuffer& buffer,
+                         SkNoDrawCanvas& canvas,
+                         const cc::PlaybackParams& params,
+                         float& reach) {
+  for (const cc::PaintOp& op : cc::PaintOpBuffer::Iterator(buffer)) {
+    switch (op.GetType()) {
+      case cc::PaintOpType::kSaveLayerFilters: {
+        const auto& layer = static_cast<const cc::SaveLayerFiltersOp&>(op);
+        if (layer.backdrop_filter) {
+          const SkMatrix& m = canvas.getTotalMatrix();
+          const float radius = FilterOutset(layer.backdrop_filter.get());
+          float rows = radius * (std::abs(m.getSkewY()) +
+                                 std::abs(m.getScaleY()));
+          if (m.hasPerspective() || !std::isfinite(rows)) {
+            rows = SK_ScalarInfinity;
+          } else if (!m.isScaleTranslate() && radius > 0) {
+            rows += layer.bounds.isFinite() ? m.mapRect(layer.bounds).height()
+                                            : SK_ScalarInfinity;
+          } else if (std::abs(m.getScaleY()) > 1) {
+            // Scaling can make adjacent backdrops overlap. Allow the
+            // enlarged kernel to sample the filtered neighbour as well.
+            rows *= 2;
+          }
+          reach = std::max(reach, rows);
+        }
+        [[fallthrough]];
+      }
+      case cc::PaintOpType::kSaveLayer:
+      case cc::PaintOpType::kSaveLayerAlpha:
+      case cc::PaintOpType::kSave:
+        canvas.save();
+        break;
+      case cc::PaintOpType::kRestore:
+      case cc::PaintOpType::kConcat:
+      case cc::PaintOpType::kRotate:
+      case cc::PaintOpType::kScale:
+      case cc::PaintOpType::kSetMatrix:
+      case cc::PaintOpType::kTranslate:
+        op.Raster(&canvas, params);
+        break;
+      case cc::PaintOpType::kDrawRecord: {
+        const auto& draw = static_cast<const cc::DrawRecordOp&>(op);
+        SkAutoCanvasRestore scope(&canvas, draw.local_ctm);
+        if (draw.local_ctm) {
+          const cc::PlaybackParams local(nullptr, canvas.getLocalToDevice());
+          ExpandBackdropReach(draw.record.buffer(), canvas, local, reach);
+        } else {
+          ExpandBackdropReach(draw.record.buffer(), canvas, params, reach);
+        }
+        break;
+      }
+      default:
+        break;
+    }
+  }
+}
+
 // How far outside the pixel it writes the widest effect in `buffer` reaches,
 // in the buffer's own coordinates. Zero when nothing in it reaches at all,
 // which is the common case and the one that needs no margin.
@@ -1222,23 +1771,33 @@ float FilterOutset(const cc::PaintFilter* filter) {
 // the cull is computed from are the shape's alone and a shadow reaching into
 // the strip from a shape above it is dropped. Rows rastered and thrown away
 // answer both.
-float ReadAroundExtent(const cc::PaintOpBuffer& buffer) {
-  float extent = 0;
+struct PaintReach {
+  float content = 0;
+  float backdrop = 0;
+  bool reads_back = false;
+};
+
+void ReadAroundExtent(const cc::PaintOpBuffer& buffer, PaintReach& reach) {
   for (const cc::PaintOp& op : cc::PaintOpBuffer::Iterator(buffer)) {
     switch (op.GetType()) {
       case cc::PaintOpType::kSaveLayerFilters: {
         const auto& save_layer = static_cast<const cc::SaveLayerFiltersOp&>(op);
-        for (const sk_sp<cc::PaintFilter>& filter : save_layer.filters) {
-          extent = std::max(extent, FilterOutset(filter.get()));
+        if (save_layer.backdrop_filter) {
+          reach.reads_back = true;
+          reach.backdrop = std::max(
+              reach.backdrop, FilterOutset(save_layer.backdrop_filter.get()));
         }
-        extent =
-            std::max(extent, FilterOutset(save_layer.backdrop_filter.get()));
+        for (const sk_sp<cc::PaintFilter>& filter : save_layer.filters) {
+          reach.content = std::max(reach.content, FilterOutset(filter.get()));
+        }
         break;
       }
       case cc::PaintOpType::kDrawRecord:
-        extent = std::max(
-            extent, ReadAroundExtent(
-                        static_cast<const cc::DrawRecordOp&>(op).record.buffer()));
+        ReadAroundExtent(static_cast<const cc::DrawRecordOp&>(op).record.buffer(),
+                         reach);
+        break;
+      case cc::PaintOpType::kDrawScrollingContents:
+        reach.reads_back = true;
         break;
       default:
         break;
@@ -1248,95 +1807,236 @@ float ReadAroundExtent(const cc::PaintOpBuffer& buffer) {
     }
     const cc::PaintFlags& flags =
         static_cast<const cc::PaintOpWithFlags&>(op).flags;
-    extent = std::max(extent, FilterOutset(flags.getImageFilter().get()));
+    reach.content = std::max(reach.content,
+                             FilterOutset(flags.getImageFilter().get()));
     if (const sk_sp<cc::DrawLooper>& looper = flags.getLooper()) {
-      extent = std::max(extent, looper->MaxOutset());
+      reach.content = std::max(reach.content, looper->MaxOutset());
     }
     if (const cc::PaintShader* shader = flags.getShader();
         shader &&
         shader->shader_type() == cc::PaintShader::Type::kPaintRecord &&
         shader->paint_record()) {
-      extent =
-          std::max(extent, ReadAroundExtent(shader->paint_record()->buffer()));
+      ReadAroundExtent(shader->paint_record()->buffer(), reach);
     }
   }
-  return extent;
 }
+
+// Full WebP and JPEG decodes use SkPixmap::scalePixels. For an odd
+// dimension that shader quantizes subpixel coordinates before interpolation.
+// Keep the same Skia stage, translating only the row origin into a two-row
+// buffer. The historical PNG scanline path uses floating-point filtering.
+class SkiaRowFilter {
+ public:
+  SkiaRowFilter(SkISize from, SkISize to, std::vector<uint32_t>& rows,
+                base::span<uint32_t> dst)
+      : inverse_y_(InverseScale(from.height(), to.height())),
+        matrix_{InverseScale(from.width(), to.width()), 0, 0, 0} {
+    rows.resize(static_cast<size_t>(from.width()) * 2);
+    src_.pixels = rows.data();
+    src_.width = static_cast<float>(from.width());
+    src_.height = 2;
+    src_.stride = from.width();
+    dst_ = {dst.data(), to.width()};
+    pipeline_.append(SkRasterPipelineOp::seed_shader);
+    pipeline_.append(SkRasterPipelineOp::matrix_scale_translate, matrix_.data());
+    pipeline_.append(SkRasterPipelineOp::bilerp_clamp_8888, &src_);
+    pipeline_.append(SkRasterPipelineOp::store_8888, &dst_);
+  }
+
+  int FirstRow(int y) {
+    // Match the 16.16 coordinate in bilerp_clamp_8888 before rebasing.
+    // Both decoders use this path only within the 16.16 coordinate range.
+    const float pos = (static_cast<float>(y) + 0.5f) * inverse_y_;
+    const int fixed = static_cast<int>(pos * 65536.f + 0.5f) - 32768;
+    matrix_[3] = 0.5f + static_cast<float>(fixed & 65535) / 65536.f;
+    return fixed >> 16;
+  }
+
+  void Filter() const {
+    pipeline_.run(0, 0, static_cast<size_t>(dst_.stride), 1);
+  }
+
+ private:
+  static float InverseScale(int from, int to) {
+    return 1.f / (static_cast<float>(to) / static_cast<float>(from));
+  }
+
+  const float inverse_y_;
+  std::array<float, 4> matrix_;
+  SkRasterPipelineContexts::GatherCtx src_{};
+  SkRasterPipelineContexts::MemoryCtx dst_{};
+  SkRasterPipeline_<512> pipeline_;
+};
 
 // One level of downscaling, fed a source row at a time, computing what
 // SkPixmap::scalePixels(kLinear) computes for the same sizes: each output
 // pixel samples the source at ((x + 0.5) * sw / dw - 0.5,
 // (y + 0.5) * sh / dh - 0.5) and blends the four neighbours, edges clamped.
-// Only the two source rows around the current output row are ever needed, so
-// a level costs two rows of its input rather than all of it.
+// The linear sampler takes a pair of rows. Keep the first one while the
+// decoder supplies its neighbour. Even dimensions use exact box averages.
 class RowDownscaler {
  public:
   using Sink = base::RepeatingCallback<void(base::span<const uint32_t>)>;
 
-  RowDownscaler(SkISize from, SkISize to, Sink sink)
+  RowDownscaler(SkISize from, SkISize to, Sink sink, bool match_skia)
       : from_(from),
-        to_(to),
         sink_(std::move(sink)),
         prev_(static_cast<size_t>(from.width())),
-        curr_(static_cast<size_t>(from.width())),
         out_(static_cast<size_t>(to.width())) {
+    CHECK_EQ(from.width() / 2, to.width());
+    CHECK_EQ(from.height() / 2, to.height());
+    if (IsExactHalf()) {
+      return;
+    }
+    if (match_skia) {
+      skia_filter_ = std::make_unique<SkiaRowFilter>(from, to, prev_, out_);
+      return;
+    }
     const double step = static_cast<double>(from.width()) / to.width();
-    x0_.reserve(static_cast<size_t>(to.width()));
-    x1_.reserve(static_cast<size_t>(to.width()));
-    wx_.reserve(static_cast<size_t>(to.width()));
+    samples_.reserve(out_.size());
     for (int x = 0; x < to.width(); ++x) {
       const double s = (x + 0.5) * step - 0.5;
       const int i = static_cast<int>(std::floor(s));
-      x0_.push_back(static_cast<size_t>(std::clamp(i, 0, from.width() - 1)));
-      x1_.push_back(
-          static_cast<size_t>(std::clamp(i + 1, 0, from.width() - 1)));
-      wx_.push_back(static_cast<float>(s - i));
+      samples_.push_back({static_cast<unsigned>(i), static_cast<float>(s - i)});
     }
   }
 
-  // The next source row, top to bottom.
-  void PushRow(base::span<const uint32_t> row) {
-    CHECK_EQ(row.size(), curr_.size());
-    std::swap(prev_, curr_);
-    std::ranges::copy(row, curr_.begin());
-    ++rows_;
-    Emit();
+  // Borrow both rows while they are live in the decoder's batch. Only
+  // the last unpaired row needs to survive until the next batch.
+  void PushRows(base::span<const uint32_t> batch) {
+    const size_t width = static_cast<size_t>(from_.width());
+    if (IsExactHalf()) {
+      if ((rows_ & 1) != 0 && !batch.empty()) {
+        PushRow(batch.take_first(width));
+      }
+      while (batch.size() >= 2 * width) {
+        auto first = batch.take_first(width);
+        AveragePairs(first, batch.take_first(width));
+        rows_ += 2;
+        sink_.Run(out_);
+        ++next_y_;
+      }
+    }
+    while (!batch.empty()) {
+      PushRow(batch.take_first(width));
+    }
   }
 
-  // No more source rows: the output rows that sample past the last one take
-  // it twice, as a clamped edge does.
-  void Finish() {
-    finished_ = true;
-    Emit();
+  void PushRow(base::span<const uint32_t> row) {
+    CHECK_EQ(row.size(), static_cast<size_t>(from_.width()));
+    // A level is always floor(size / 2), so the pairs of source rows
+    // never overlap. Copy only the first one; the second is live here.
+    const int y = rows_++;
+    if (IsExactHalf()) {
+      if ((y & 1) == 0) {
+        std::ranges::copy(row, prev_.begin());
+        return;
+      }
+      AveragePairs(prev_, row);
+    } else if (skia_filter_) {
+      const int first = skia_filter_->FirstRow(next_y_);
+      if (y < first) {
+        return;
+      }
+      if (y == first) {
+        std::ranges::copy(row, prev_.begin());
+        return;
+      }
+      CHECK_EQ(y, first + 1);
+      std::ranges::copy(row, base::span(prev_).last(row.size()).begin());
+      skia_filter_->Filter();
+    } else {
+      const double step =
+          static_cast<double>(from_.height()) / (from_.height() / 2);
+      const double s = (next_y_ + 0.5) * step - 0.5;
+      const int i = static_cast<int>(std::floor(s));
+      if (y < i) {
+        return;
+      }
+      if (y == i) {
+        std::ranges::copy(row, prev_.begin());
+        return;
+      }
+      CHECK_EQ(y, i + 1);
+      Resample(row, static_cast<float>(s - i));
+    }
+    sink_.Run(out_);
+    ++next_y_;
   }
 
  private:
-  void Emit() {
-    const double step = static_cast<double>(from_.height()) / to_.height();
-    while (next_y_ < to_.height()) {
-      const double s = (next_y_ + 0.5) * step - 0.5;
-      const int i = static_cast<int>(std::floor(s));
-      const int lo = std::clamp(i, 0, from_.height() - 1);
-      const int hi = std::clamp(i + 1, 0, from_.height() - 1);
-      if (hi >= rows_ && !finished_) {
-        return;
-      }
-      // Downscaling, so `hi` advances by at least one per output row and the
-      // row wanted is always the one just pushed, with `lo` the one before it
-      // (or the same one, at a clamped edge).
-      const std::vector<uint32_t>& a = lo == rows_ - 1 ? curr_ : prev_;
-      const std::vector<uint32_t>& b = hi == rows_ - 1 ? curr_ : prev_;
-      CHECK(lo == rows_ - 1 || lo == rows_ - 2);
-      CHECK(hi == rows_ - 1 || hi == rows_ - 2);
-      Resample(a, b, static_cast<float>(s - i));
-      sink_.Run(out_);
-      ++next_y_;
-    }
+  bool IsExactHalf() const {
+    return ((from_.width() | from_.height()) & 1) == 0;
   }
 
-  void Resample(const std::vector<uint32_t>& a,
-                const std::vector<uint32_t>& b,
-                float ty) {
+  // At an exact half, the original two lerps give (a+b+c+d+2)/4
+  // in every channel. The sum fits in ten bits. Use the spare byte as
+  // carry space to compute two channels together without a shuffle.
+  void AveragePairs(base::span<const uint32_t> top,
+                    base::span<const uint32_t> bottom) {
+    constexpr uint32_t kMask = 0x00ff00ff;
+    const auto average = [](uint32_t a, uint32_t b, uint32_t c, uint32_t d) {
+      return (((a & kMask) + (b & kMask) + (c & kMask) + (d & kMask) +
+               0x00020002) >>
+              2) &
+             kMask;
+    };
+    const uint32_t* first = top.data();
+    const uint32_t* second = bottom.data();
+    uint32_t* dst = out_.data();
+    // SAFETY: PushRows slices at the source width and PushRow checks it.
+    // This branch requires a source exactly twice the output width.
+    const size_t count = out_.size();
+    size_t x = 0;
+    UNSAFE_BUFFERS({
+#if defined(__clang__)
+      using Block = uint8_t __attribute__((vector_size(16)));
+      using Sums = uint16_t __attribute__((vector_size(16)));
+      using Pair = uint8_t __attribute__((vector_size(8)));
+      auto sum = [](Block rect) {
+        Pair a = __builtin_shufflevector(rect, rect, 0, 1, 2, 3, 8, 9, 10, 11);
+        Pair b =
+            __builtin_shufflevector(rect, rect, 4, 5, 6, 7, 12, 13, 14, 15);
+        return __builtin_convertvector(a, Sums) +
+               __builtin_convertvector(b, Sums);
+      };
+      for (; x + 2 <= count; x += 2) {
+        Block a;
+        Block b;
+        std::memcpy(&a, first + x * 2, sizeof(a));
+        std::memcpy(&b, second + x * 2, sizeof(b));
+        const Sums rounded = (sum(a) + sum(b) + 2) >> 2;
+        const Pair pair = __builtin_convertvector(rounded, Pair);
+        std::memcpy(dst + x, &pair, sizeof(pair));
+      }
+#endif
+      for (; x < count; ++x) {
+        const uint32_t a = first[x * 2];
+        const uint32_t b = first[x * 2 + 1];
+        const uint32_t c = second[x * 2];
+        const uint32_t d = second[x * 2 + 1];
+        dst[x] = average(a, b, c, d) |
+                 (average(a >> 8, b >> 8, c >> 8, d >> 8) << 8);
+      }
+    });
+  }
+
+  void Resample(base::span<const uint32_t> row, float ty) {
+#if defined(__clang__)
+    using Channels = uint8_t __attribute__((ext_vector_type(4)));
+    using Pixel = float __attribute__((ext_vector_type(4)));
+    const auto unpack = [](uint32_t argb) {
+      return __builtin_convertvector(std::bit_cast<Channels>(argb), Pixel);
+    };
+    const auto lerp = [](Pixel p, Pixel q, float t) { return p + (q - p) * t; };
+    for (size_t x = 0; x < out_.size(); ++x) {
+      const auto [i, tx] = samples_[x];
+      const Pixel top = lerp(unpack(prev_[i]), unpack(prev_[i + 1]), tx);
+      const Pixel bottom = lerp(unpack(row[i]), unpack(row[i + 1]), tx);
+      const Pixel px = lerp(top, bottom, ty) + 0.5f;
+      out_[x] = std::bit_cast<uint32_t>(__builtin_convertvector(px, Channels));
+    }
+#else
     const auto channel = [](uint32_t px, int shift) {
       return static_cast<float>((px >> shift) & 0xff);
     };
@@ -1344,11 +2044,11 @@ class RowDownscaler {
       return p + (q - p) * t;
     };
     for (size_t x = 0; x < out_.size(); ++x) {
-      const uint32_t a0 = a[x0_[x]];
-      const uint32_t a1 = a[x1_[x]];
-      const uint32_t b0 = b[x0_[x]];
-      const uint32_t b1 = b[x1_[x]];
-      const float tx = wx_[x];
+      const auto [i, tx] = samples_[x];
+      const uint32_t a0 = prev_[i];
+      const uint32_t a1 = prev_[i + 1];
+      const uint32_t b0 = row[i];
+      const uint32_t b1 = row[i + 1];
       uint32_t px = 0;
       for (int shift = 0; shift < 32; shift += 8) {
         const float top = lerp(channel(a0, shift), channel(a1, shift), tx);
@@ -1358,37 +2058,223 @@ class RowDownscaler {
       }
       out_[x] = px;
     }
+#endif
   }
 
+  struct Sample {
+    unsigned index;
+    float fraction;
+  };
   const SkISize from_;
-  const SkISize to_;
   const Sink sink_;
   std::vector<uint32_t> prev_;
-  std::vector<uint32_t> curr_;
   std::vector<uint32_t> out_;
-  std::vector<size_t> x0_;
-  std::vector<size_t> x1_;
-  std::vector<float> wx_;
+  std::vector<Sample> samples_;
+  std::unique_ptr<SkiaRowFilter> skia_filter_;
   int rows_ = 0;
   int next_y_ = 0;
-  bool finished_ = false;
 };
 
-// Decodes a static, non-interlaced PNG straight down to the last level that a
-// chain of exact halvings reaches above `target`, keeping only a window of
-// rows of the full-size decode backed by memory at any moment. The pixels are
-// what Decode()'s full decode followed by the same halvings would produce,
-// to within rounding, because the same codec writes them and each level
-// computes the same bilinear sample; what changes is that the full-size image
-// never exists all at once. Returns nullopt for anything else -- JPEG has its
-// own scaled decode, an Adam7 PNG is written in passes rather than top to
-// bottom, an animated one may want a later frame -- or when there is no level
-// to gain.
-std::optional<SkBitmap> DecodePngStreaming(const cc::PaintImage& image,
-                                           const SkImageInfo& full,
-                                           const SkISize& target) {
-  if (image.animation_type() != cc::PaintImage::AnimationType::kStatic) {
+std::unique_ptr<SkCodec> StartPngRows(const cc::PaintImage& image,
+                                      const SkImageInfo& full) {
+  std::unique_ptr<SkStream> stream = image.GetEncodedDataStream();
+  std::array<uint8_t, 33> header;
+  if (!stream || stream->read(header.data(), header.size()) != header.size() ||
+      !SkPngRustDecoder::IsPng(header.data(), header.size())) {
+    return nullptr;
+  }
+  const base::span<const uint8_t> bytes(header);
+  // IHDR is always the first chunk: 8 bytes of signature, 4 of length, 4 of
+  // type, 13 of data whose last byte is the interlace method.
+  if (bytes.subspan(12u, 4u) != base::as_byte_span(std::string_view("IHDR")) ||
+      bytes[28] != 0 || !stream->rewind()) {
+    return nullptr;
+  }
+  SkCodec::Result result = SkCodec::kSuccess;
+  std::unique_ptr<SkCodec> codec =
+      SkPngRustDecoder::Decode(std::move(stream), &result);
+  if (!codec || codec->dimensions() != full.dimensions()) {
+    return nullptr;
+  }
+  if (codec->startScanlineDecode(full) != SkCodec::kSuccess) {
+    return nullptr;
+  }
+  return codec;
+}
+
+// Blink keeps the original dimensions for a JPEG ending in a partial MCU.
+// A scaled IDCT could mix padding into the last row or column. Decode at
+// full resolution into the existing row filter, without a full-size bitmap.
+bool CanStreamJpeg(const cc::PaintImage& image,
+                   const cc::ImageHeaderMetadata& header,
+                   const SkImageInfo& full) {
+  static const bool enabled = EnvInt("SHOT_STREAM_JPEG", 1) != 0;
+  return enabled && header.jpeg_is_progressive.has_value() &&
+         !header.has_embedded_color_profile &&
+         header.yuv_subsampling != cc::YUVSubsampling::kUnknown &&
+         image.completion_state() == cc::PaintImage::CompletionState::kDone &&
+         image.FrameCount() == 1 && image.width() == full.width() &&
+         image.height() == full.height() && full.width() <= 32767 &&
+         full.height() <= 32767;
+}
+
+bool FeedProgressiveRows(const cc::PaintImage& image,
+                         const SkImageInfo& full,
+                         RowDownscaler& first) {
+  sk_sp<SkImage> source = image.GetSwSkImage();
+  sk_sp<const SkData> data = source ? source->refEncodedData() : nullptr;
+  if (!data) {
+    return false;
+  }
+  // Match Blink's RGB conversion for untagged YCbCr. The progressive
+  // reader validates dimensions and scans before and during the decode.
+  jpeg_decompress_struct params{};
+  params.image_width = params.output_width = static_cast<JDIMENSION>(full.width());
+  params.image_height = params.output_height = static_cast<JDIMENSION>(full.height());
+  params.jpeg_color_space = JCS_YCbCr;
+  params.out_color_space = SK_B32_SHIFT ? JCS_EXT_RGBA : JCS_EXT_BGRA;
+  params.scale_num = params.scale_denom = 8;
+  params.dct_method = JDCT_ISLOW;
+  params.do_fancy_upsampling = TRUE;
+
+  struct Batch {
+    raw_ptr<RowDownscaler> stage;
+    base::HeapArray<uint32_t> rows;
+  } batch{&first, base::HeapArray<uint32_t>::Uninit(
+                      static_cast<size_t>(full.width()) * 2)};
+  return ShotJpegReadProgressiveBatches(
+      data->bytes(), data->size(), &params,
+      base::as_writable_byte_span(batch.rows).data(), full.minRowBytes(),
+      [](void* context, unsigned count) {
+        Batch& b = *static_cast<Batch*>(context);
+        b.stage->PushRows(b.rows.as_span().first(b.rows.size() / 2 * count));
+      },
+      &batch);
+}
+
+std::unique_ptr<SkCodec> StartJpegRows(const cc::PaintImage& image,
+                                       const SkImageInfo& full) {
+  auto stream = image.GetEncodedDataStream();
+  if (!stream) {
+    return nullptr;
+  }
+  SkCodec::Result result;
+  auto codec = SkJpegDecoder::Decode(std::move(stream), &result);
+  if (!codec || codec->dimensions() != full.dimensions() ||
+      codec->getICCProfile() ||
+      codec->startScanlineDecode(full) != SkCodec::kSuccess) {
+    return nullptr;
+  }
+  return codec;
+}
+
+bool FeedCodecRows(SkCodec& codec,
+                   const SkImageInfo& full,
+                   RowDownscaler& first) {
+  // Reuse about 32 KiB instead of committing and decommitting each
+  // megabyte of the original image. No address space for a full bitmap.
+  const size_t width = static_cast<size_t>(full.width());
+  const int batch =
+      std::max(1, static_cast<int>((32u << 10) / full.minRowBytes()));
+  auto rows =
+      base::HeapArray<uint32_t>::Uninit(width * static_cast<size_t>(batch));
+  int fed = 0;
+  while (fed < full.height()) {
+    const int count = std::min(batch, full.height() - fed);
+    if (codec.getScanlines(rows.data(), count, full.minRowBytes()) != count) {
+      return false;
+    }
+    first.PushRows(rows.as_span().first(static_cast<size_t>(count) * width));
+    fed += count;
+  }
+  return true;
+}
+
+// Use Blink's frame selection and premultiplication mode. An embedded
+// profile can require a per-pixel color transform before scaling, and an
+// animation needs frame composition. Leave both to the normal decoder.
+bool FeedWebpRows(const cc::PaintImage& image,
+                  const SkImageInfo& full,
+                  RowDownscaler& first) {
+  if (image.completion_state() != cc::PaintImage::CompletionState::kDone ||
+      image.FrameCount() != 1 || image.width() != full.width() ||
+      image.height() != full.height()) {
+    return false;
+  }
+  sk_sp<SkImage> source = image.GetSwSkImage();
+  sk_sp<const SkData> data = source ? source->refEncodedData() : nullptr;
+  if (!data) {
+    return false;
+  }
+  const WebPData encoded{data->bytes(), data->size()};
+  std::unique_ptr<WebPDemuxer, decltype(&WebPDemuxDelete)> demux(
+      WebPDemux(&encoded), WebPDemuxDelete);
+  if (!demux) {
+    return false;
+  }
+  const uint32_t flags = WebPDemuxGetI(demux.get(), WEBP_FF_FORMAT_FLAGS);
+  WebPIterator frame;
+  if ((flags & (ANIMATION_FLAG | ICCP_FLAG)) ||
+      !WebPDemuxGetFrame(demux.get(), 1, &frame)) {
+    return false;
+  }
+  const bool alpha = (flags & ALPHA_FLAG) != 0;
+#if SK_B32_SHIFT
+  const WEBP_CSP_MODE mode = alpha ? MODE_rgbA : MODE_RGBA;
+#else
+  const WEBP_CSP_MODE mode = alpha ? MODE_bgrA : MODE_BGRA;
+#endif
+  const WebPRowOutput rows{
+      full.width(), full.height(), &first,
+      [](void* context, const uint8_t* pixels, int width, int count) {
+        // SAFETY: WebPDecodeRows checks the frame dimensions and supplies
+        // count tightly packed, aligned N32 rows in its live output buffer.
+        const size_t columns = static_cast<size_t>(width);
+        auto batch = UNSAFE_BUFFERS(base::span(
+            reinterpret_cast<const uint32_t*>(pixels),
+            columns * static_cast<size_t>(count)));
+        static_cast<RowDownscaler*>(context)->PushRows(batch);
+      }};
+  const bool ok = frame.complete && !frame.x_offset && !frame.y_offset &&
+                  frame.width == full.width() && frame.height == full.height() &&
+                  WebPDecodeRows(frame.fragment.bytes, frame.fragment.size, mode,
+                                 &rows);
+  WebPDemuxReleaseIterator(&frame);
+  return ok;
+}
+
+// Decode a static image into a chain of exact halvings.
+// Only the final level and a small batch of full-width rows are materialized.
+// Keep JPEG's native scaled decode when available. Adam7 requires more passes.
+std::optional<SkBitmap> DecodeStreaming(const cc::PaintImage& image,
+                                       const SkImageInfo& full,
+                                       const SkISize& target) {
+  if (image.animation_type() != cc::PaintImage::AnimationType::kStatic ||
+      full.width() / 2 < target.width() || full.height() / 2 < target.height()) {
     return std::nullopt;
+  }
+  static const bool stream_webp = EnvInt("SHOT_STREAM_WEBP", 1) != 0;
+  const cc::ImageHeaderMetadata* header = image.GetImageHeaderMetadata();
+  const bool webp = header && header->image_type == cc::ImageType::kWEBP;
+  const bool jpeg = header && header->image_type == cc::ImageType::kJPEG;
+  if (jpeg && !CanStreamJpeg(image, *header, full)) {
+    return std::nullopt;
+  }
+  const bool progressive = jpeg && *header->jpeg_is_progressive;
+  std::unique_ptr<SkCodec> codec;
+  if (webp) {
+    if (!stream_webp) {
+      return std::nullopt;
+    }
+  } else if (!progressive) {
+    if (jpeg) {
+      codec = StartJpegRows(image, full);
+    } else if (StreamPngEnabled()) {
+      codec = StartPngRows(image, full);
+    }
+    if (!codec) {
+      return std::nullopt;
+    }
   }
   // The levels Decode()'s loop would halve through before its final,
   // fractional step.
@@ -1403,31 +2289,6 @@ std::optional<SkBitmap> DecodePngStreaming(const cc::PaintImage& image,
   if (sizes.size() < 2) {
     return std::nullopt;
   }
-  std::unique_ptr<SkStream> stream = image.GetEncodedDataStream();
-  std::array<uint8_t, 33> header;
-  if (!stream || stream->read(header.data(), header.size()) != header.size() ||
-      !SkPngRustDecoder::IsPng(header.data(), header.size())) {
-    return std::nullopt;
-  }
-  const base::span<const uint8_t> bytes(header);
-  // IHDR is always the first chunk: 8 bytes of signature, 4 of length, 4 of
-  // type, 13 of data whose last byte is the interlace method.
-  if (bytes.subspan(12u, 4u) != base::as_byte_span(std::string_view("IHDR")) ||
-      bytes[28] != 0 || !stream->rewind()) {
-    return std::nullopt;
-  }
-  SkCodec::Result result = SkCodec::kSuccess;
-  std::unique_ptr<SkCodec> codec =
-      SkPngRustDecoder::Decode(std::move(stream), &result);
-  if (!codec || codec->dimensions() != full.dimensions()) {
-    return std::nullopt;
-  }
-  std::unique_ptr<WindowedBitmap> window =
-      WindowedBitmap::Create(full, /*reusable=*/nullptr);
-  if (!window) {
-    return std::nullopt;
-  }
-  const SkPixmap& src = window->pixmap();
   SkBitmap out;
   if (!out.tryAllocPixels(full.makeDimensions(sizes.back()))) {
     return std::nullopt;
@@ -1448,54 +2309,94 @@ std::optional<SkBitmap> DecodePngStreaming(const cc::PaintImage& image,
       &out, &out_row);
   std::vector<std::unique_ptr<RowDownscaler>> stages(sizes.size() - 1);
   for (size_t level = stages.size(); level-- > 0;) {
-    stages[level] = std::make_unique<RowDownscaler>(sizes[level],
-                                                    sizes[level + 1], next);
+    stages[level] = std::make_unique<RowDownscaler>(
+        sizes[level], sizes[level + 1], next, webp || jpeg);
     next = base::BindRepeating(&RowDownscaler::PushRow,
                                base::Unretained(stages[level].get()));
   }
 
-  // About a megabyte of rows per call to the codec.
-  const int batch = std::max(
-      8, static_cast<int>((size_t{1} << 20) / std::max<size_t>(1, src.rowBytes())));
-  codec->setIncrementalRowLimit(batch);
-  if (!window->CommitRows(0, std::min(batch, full.height())) ||
-      codec->startIncrementalDecode(full, src.writable_addr(),
-                                    src.rowBytes()) != SkCodec::kSuccess) {
-    return std::nullopt;
+  bool ok;
+  if (webp) {
+    ok = FeedWebpRows(image, full, *stages.front());
+  } else if (progressive) {
+    ok = FeedProgressiveRows(image, full, *stages.front());
+  } else {
+    ok = FeedCodecRows(*codec, full, *stages.front());
   }
-  int fed = 0;
-  while (true) {
-    int rows = 0;
-    result = codec->incrementalDecode(&rows);
-    if (result == SkCodec::kSuccess) {
-      rows = full.height();
-    } else if (result != SkCodec::kIncompleteInput || rows <= fed) {
-      // A real error, or input that ended early: the codec reports the same
-      // row count again rather than more.
-      return std::nullopt;
-    }
-    for (; fed < rows; ++fed) {
-      // SAFETY: the codec has written rows [0, rows) of a bitmap
-      // full.width() pixels wide, and `fed` < rows.
-      stages[0]->PushRow(UNSAFE_BUFFERS(
-          base::span(src.addr32(0, fed), static_cast<size_t>(full.width()))));
-    }
-    if (result == SkCodec::kSuccess) {
-      break;
-    }
-    // The chain keeps its own copies of what it still needs.
-    window->ReleaseRows(fed);
-    if (!window->CommitRows(fed, std::min(fed + batch, full.height()))) {
-      return std::nullopt;
-    }
-  }
-  for (std::unique_ptr<RowDownscaler>& stage : stages) {
-    stage->Finish();
-  }
-  if (out_row != out.height()) {
+  if (!ok || out_row != out.height()) {
     return std::nullopt;
   }
   return out;
+}
+
+using ThumbnailHistory = ImageBuffers::ThumbnailHistory;
+
+// Hash the bytes the image decoder actually received. Checking a path or
+// reopening the URL would miss changes, redirects and access checks.
+std::optional<ThumbnailHistory::Key> ThumbnailKey(
+    const cc::PaintImage& image,
+    SkISize decode_size,
+    SkISize target,
+    base::span<const ThumbnailHistory::Item> previous) {
+  if (target.width() > image.width() / 2 ||
+      target.height() > image.height() / 2 ||
+      static_cast<int64_t>(image.width()) * image.height() < 512 * 1024 ||
+      SkImageInfo::MakeN32Premul(target).computeMinByteSize() >
+          ThumbnailHistory::kMaxBytes ||
+      image.completion_state() != cc::PaintImage::CompletionState::kDone ||
+      image.animation_type() != cc::PaintImage::AnimationType::kStatic ||
+      image.FrameCount() != 1) {
+    return std::nullopt;
+  }
+  const cc::ImageHeaderMetadata* header = image.GetImageHeaderMetadata();
+  if (!header || (header->image_type != cc::ImageType::kPNG &&
+                  header->image_type != cc::ImageType::kJPEG &&
+                  header->image_type != cc::ImageType::kWEBP)) {
+    return std::nullopt;
+  }
+  std::unique_ptr<SkStream> stream = image.GetEncodedDataStream();
+  if (!stream || !stream->hasLength() || !stream->getLength() ||
+      stream->getLength() > 64u << 20) {
+    return std::nullopt;
+  }
+  ThumbnailHistory::Key key{image.GetSkImageInfo(), decode_size, target,
+                            stream->getLength(), std::nullopt};
+  // A reduction of at least eight per dimension can cost hundreds of
+  // milliseconds. Admit small results immediately when hashing touches at
+  // most 1/32 as many bytes as the decoder would need to produce in N32.
+  const uint64_t decoded_pixels =
+      static_cast<uint64_t>(decode_size.width()) *
+      static_cast<uint64_t>(decode_size.height());
+  const bool cheap_to_keep =
+      target.width() <= decode_size.width() / 8 &&
+      target.height() <= decode_size.height() / 8 &&
+      SkImageInfo::MakeN32Premul(target).computeMinByteSize() <=
+          ThumbnailHistory::kMaxBytes / 4 &&
+      key.length <= decoded_pixels / 8;
+  if (!cheap_to_keep && std::ranges::none_of(previous, [&](const auto& item) {
+        if (item.key.length != key.length || item.key.target != target ||
+            item.key.source.dimensions() != key.source.dimensions()) {
+          return false;
+        }
+        // A noisy, lightly compressed image can decode faster than a
+        // complete SHA-256 pass. Budget a millisecond per MB of input.
+        return item.priority * static_cast<double>(item.bytes) >=
+               static_cast<double>(key.length) / 1000.0;
+      })) {
+    return key;
+  }
+  crypto::hash::Hasher hash(crypto::hash::kSha256);
+  std::array<uint8_t, 8192> buffer;
+  for (size_t left = stream->getLength(); left;) {
+    const size_t n = std::min(left, buffer.size());
+    if (stream->read(buffer.data(), n) != n) {
+      return std::nullopt;
+    }
+    hash.Update(base::span(buffer).first(n));
+    left -= n;
+  }
+  hash.Finish(key.digest.emplace());
+  return key;
 }
 
 // The images a slice draws, decoded once each at the size they are drawn at
@@ -1508,7 +2409,11 @@ std::optional<SkBitmap> DecodePngStreaming(const cc::PaintImage& image,
 // pixels until the capture was over.
 class DecodedImages final : public cc::ImageProvider {
  public:
-  explicit DecodedImages(ImageStreamStats* stats) : stats_(stats) {}
+  DecodedImages(ImageStreamStats* stats, ThumbnailHistory* thumbnails)
+      : stats_(stats),
+        thumbnails_(thumbnails),
+        previous_(thumbnails ? std::exchange(thumbnails->items, {})
+                             : std::vector<ThumbnailHistory::Item>()) {}
   ~DecodedImages() override = default;
 
   // The last strip that draws each image. An image not listed is kept until
@@ -1560,6 +2465,9 @@ class DecodedImages final : public cc::ImageProvider {
 
     base::AutoLock lock(lock_);
     Entry& entry = entries_[key];
+    // Wait releases the map lock. Keep this entry alive until every waiter
+    // has woken, even if the first reader has already finished its strip.
+    ++entry.refs;
     while (entry.decoding) {
       cv_.Wait();
     }
@@ -1575,6 +2483,10 @@ class DecodedImages final : public cc::ImageProvider {
         entry.image = std::move(decoded.image);
         entry.scale_adjustment = decoded.scale_adjustment;
         entry.bytes = decoded.bytes;
+        if (decoded.key) {
+          thumbnails_->Consider(std::move(*decoded.key), entry.image,
+                                entry.bytes, decoded.priority);
+        }
         bytes_ += entry.bytes;
         stats_->peak_decoded_bytes =
             std::max(stats_->peak_decoded_bytes, bytes_);
@@ -1585,9 +2497,9 @@ class DecodedImages final : public cc::ImageProvider {
       cv_.Broadcast();
     }
     if (!entry.image) {
+      --entry.refs;
       return ScopedResult();
     }
-    ++entry.refs;
     return ScopedResult(
         cc::DecodedDrawImage(entry.image, nullptr, SkSize::Make(0, 0),
                              entry.scale_adjustment,
@@ -1664,10 +2576,12 @@ class DecodedImages final : public cc::ImageProvider {
     bool failed = false;
   };
   struct Decoded {
+    std::optional<ThumbnailHistory::Key> key;
     sk_sp<SkImage> image;
     SkSize scale_adjustment = SkSize::Make(1.f, 1.f);
     size_t bytes = 0;
     base::TimeDelta elapsed;
+    double priority = 0;
   };
 
   int LastStrip(cc::PaintImage::Id id) const EXCLUSIVE_LOCKS_REQUIRED(lock_) {
@@ -1675,20 +2589,36 @@ class DecodedImages final : public cc::ImageProvider {
     return it == last_strips_.end() ? fallback_last_strip_ : it->second;
   }
 
-  static Decoded Decode(const cc::PaintImage& image,
-                        size_t frame_index,
-                        const SkISize& target) {
+  Decoded Decode(const cc::PaintImage& image,
+                 size_t frame_index,
+                 const SkISize& target) const {
     Decoded result;
     const base::TimeTicks started = base::TimeTicks::Now();
     const SkISize decode_size = image.GetSupportedDecodeSize(target);
+    result.scale_adjustment = SkSize::Make(
+        static_cast<float>(target.width()) / static_cast<float>(image.width()),
+        static_cast<float>(target.height()) /
+            static_cast<float>(image.height()));
+    if (thumbnails_ && frame_index == 0) {
+      result.key = ThumbnailKey(image, decode_size, target, previous_);
+      if (result.key && result.key->digest) {
+        const auto it = std::ranges::find(previous_, *result.key,
+                                          &ThumbnailHistory::Item::key);
+        if (it != previous_.end() && it->image) {
+          result.image = it->image;
+          result.priority = it->priority;
+          result.bytes = result.image->imageInfo().computeMinByteSize();
+          result.elapsed = base::TimeTicks::Now() - started;
+          return result;
+        }
+      }
+    }
     const SkImageInfo info = SkImageInfo::MakeN32(
         decode_size.width(), decode_size.height(), kPremul_SkAlphaType,
         image.GetSkImageInfo().refColorSpace());
     SkBitmap bitmap;
     std::optional<SkBitmap> streamed =
-        frame_index == 0 && StreamPngEnabled()
-            ? DecodePngStreaming(image, info, target)
-            : std::nullopt;
+        frame_index == 0 ? DecodeStreaming(image, info, target) : std::nullopt;
     if (streamed.has_value()) {
       bitmap = std::move(*streamed);
     } else {
@@ -1731,12 +2661,12 @@ class DecodedImages final : public cc::ImageProvider {
     }
     bitmap.setImmutable();
     result.image = SkImages::RasterFromBitmap(bitmap);
-    result.scale_adjustment = SkSize::Make(
-        static_cast<float>(target.width()) / static_cast<float>(image.width()),
-        static_cast<float>(target.height()) /
-            static_cast<float>(image.height()));
     result.bytes = bitmap.computeByteSize();
     result.elapsed = base::TimeTicks::Now() - started;
+    if (result.key && result.bytes) {
+      result.priority = result.elapsed.InMicrosecondsF() /
+                        static_cast<double>(result.bytes);
+    }
     return result;
   }
 
@@ -1753,6 +2683,10 @@ class DecodedImages final : public cc::ImageProvider {
   }
 
   const raw_ptr<ImageStreamStats> stats_;
+  const raw_ptr<ThumbnailHistory> thumbnails_;
+  // Workers search the previous capture without holding the decode lock.
+  // Only the next list is populated under the lock.
+  const std::vector<ThumbnailHistory::Item> previous_;
   base::Lock lock_;
   base::ConditionVariable cv_{&lock_};
   std::map<Key, Entry> entries_ GUARDED_BY(lock_);
@@ -1780,6 +2714,7 @@ struct SliceJob {
   int rows = 0;
   int strip_rows = 0;
   int margin = 0;
+  bool reads_back = false;
   int strips = 0;
   // When the slice began, for the per-strip profile line.
   base::TimeTicks started;
@@ -1787,12 +2722,19 @@ struct SliceJob {
   // null for a large capture, whose surfaces are made and freed with it.
   raw_ptr<std::vector<SkBitmap>> scratch_cache = nullptr;
 
-  // The encoder, when it encodes blocks (RowEncoder::SupportsBlocks): a
+  // The encoder, when it encodes blocks (RowEncoder::BlockAlignment): a
   // worker encodes its strip right after rastering it, into `blocks`, and
   // the owning thread appends the blocks in order. Null otherwise, and the
   // owning thread encodes each strip as it comes.
   raw_ptr<RowEncoder> block_encoder = nullptr;
   bool encode_from_scratch = false;
+  bool one_strip_per_slot = false;
+  // Optional permutation of direct-output strips. Output is always drained
+  // in increasing row order, regardless of which worker starts a photo.
+  std::vector<int> order;
+  // Each worker wraps at most one scratch bitmap per slice, including
+  // surfaces reused from the previous capture.
+  std::atomic<size_t> scratch_bytes{0};
 
   int StripTop(int strip) const { return first_row + strip * strip_rows; }
   int StripBottom(int strip) const {
@@ -1800,8 +2742,11 @@ struct SliceJob {
   }
 
   base::Lock lock;
-  base::ConditionVariable cv{&lock};
-  // Strips below `allowed` may be taken; the encoder raises it as it frees
+  // Exactly one owner drains completed strips in order. Workers wait only
+  // for a slot in the lookahead window, never for each other's completion.
+  base::ConditionVariable completed{&lock};
+  base::ConditionVariable available{&lock};
+  // Tasks below `allowed` may be taken; the encoder raises it as it frees
   // rows, which is what bounds the memory in flight.
   int next GUARDED_BY(lock) = 0;
   int allowed GUARDED_BY(lock) = 0;
@@ -1810,6 +2755,47 @@ struct SliceJob {
   bool failed GUARDED_BY(lock) = false;
   std::string error GUARDED_BY(lock);
 };
+
+// The root background normally starts with save, a viewport clip and a
+// record containing an opaque rectangle. Only skip clearing when the first
+// selected record replaces every pixel in the clip before any other draw.
+// A transform, partial clip, effect, or transparent fill loses that proof.
+bool StartsWithSolidFill(const cc::PaintOpBuffer& buffer,
+                         const SkMatrix& transform,
+                         const SkRect& clip,
+                         const std::vector<size_t>* offsets = nullptr) {
+  for (const cc::PaintOp& op :
+       cc::PaintOpBuffer::CompositeIterator(buffer, offsets)) {
+    switch (op.GetType()) {
+      case cc::PaintOpType::kSave:
+        break;
+      case cc::PaintOpType::kClipRect: {
+        const auto& rect = static_cast<const cc::ClipRectOp&>(op);
+        if (rect.op != SkClipOp::kIntersect ||
+            !transform.mapRect(rect.rect).contains(clip)) {
+          return false;
+        }
+        break;
+      }
+      case cc::PaintOpType::kDrawRecord:
+        return StartsWithSolidFill(
+            static_cast<const cc::DrawRecordOp&>(op).record.buffer(), transform,
+            clip);
+      case cc::PaintOpType::kDrawRect: {
+        const auto& draw = static_cast<const cc::DrawRectOp&>(op);
+        const auto& flags = draw.flags;
+        return flags.CanConvertToCorePaintFlags() && flags.isOpaque() &&
+               flags.getStyle() == cc::PaintFlags::kFill_Style &&
+               (flags.getBlendMode() == SkBlendMode::kSrc ||
+                flags.getBlendMode() == SkBlendMode::kSrcOver) &&
+               transform.mapRect(draw.rect).contains(clip);
+      }
+      default:
+        return false;
+    }
+  }
+  return false;
+}
 
 void DrawSlice(const SliceJob& job, SkCanvas* canvas, int top) {
   canvas->translate(0.0f,
@@ -1821,17 +2807,72 @@ void DrawSlice(const SliceJob& job, SkCanvas* canvas, int top) {
     canvas->translate(static_cast<float>(-job.cull_rect.x()),
                       static_cast<float>(-job.cull_rect.y()));
   }
-  job.list->Raster(canvas, job.images);
+  const auto& ops = job.list->paint_op_buffer();
+  // Only consider the records selected for this strip. A background in
+  // another slice cannot stand in for a clear here.
+  const auto offsets = job.list->OffsetsOfOpsToRaster(canvas);
+  if (offsets.empty() || !canvas->getTotalMatrix().isScaleTranslate() ||
+      !StartsWithSolidFill(ops, canvas->getTotalMatrix(),
+                           SkRect::Make(canvas->getDeviceClipBounds()),
+                           &offsets)) {
+    canvas->clear(SK_ColorTRANSPARENT);
+  }
+  job.list->RasterWithOffsets(canvas, cc::PlaybackParams(job.images), offsets);
 }
+
+// Shadows and filters need the original clip and device coordinates. A plain
+// background fill cannot contribute to another row unless the page samples
+// the backdrop. Limit just these writes to the rows going to the encoder,
+// never the input to an offscreen layer or the clip used for culling.
+class StripCanvas final : public SkCanvas {
+ public:
+  StripCanvas(const SkBitmap& bitmap, const SkSurfaceProps& props)
+      : SkCanvas(bitmap, props), pixels_(bitmap.pixmap()) {}
+
+  void SetOutput(const SkIRect& rows) { output_.setRect(rows); }
+  const SkPixmap& pixels() const { return pixels_; }
+
+ private:
+  bool CanLimitFill(const SkPaint& paint) {
+    return !output_.isEmpty() && !paint.getMaskFilter() &&
+           !paint.getImageFilter() && !paint.getPathEffect() &&
+           !output_.getBounds().contains(getDeviceClipBounds()) &&
+           accessTopLayerPixels(nullptr, nullptr) == pixels_.addr();
+  }
+
+  void onDrawPaint(const SkPaint& paint) override {
+    if (!CanLimitFill(paint)) {
+      return SkCanvas::onDrawPaint(paint);
+    }
+    SkAutoCanvasRestore restore(this, true);
+    clipRegion(output_);
+    SkCanvas::onDrawPaint(paint);
+  }
+
+  void onDrawRect(const SkRect& bounds, const SkPaint& paint) override {
+    if (paint.getStyle() != SkPaint::kFill_Style || !CanLimitFill(paint) ||
+        !getTotalMatrix().isScaleTranslate() ||
+        !getTotalMatrix().mapRect(bounds).contains(
+            SkRect::Make(getDeviceClipBounds()))) {
+      return SkCanvas::onDrawRect(bounds, paint);
+    }
+    SkAutoCanvasRestore restore(this, true);
+    clipRegion(output_);
+    SkCanvas::onDrawRect(bounds, paint);
+  }
+
+  const SkPixmap pixels_;
+  SkRegion output_;
+};
 
 // Returns the strip's pixels, valid until the caller next uses `scratch`.
 // Block encoders read the padded surface directly; other encoders need the
 // rows copied into their shared bitmap. `reusable_scratch` keeps a small
 // surface between captures.
 base::expected<SkPixmap, std::string> RasterStrip(
-    const SliceJob& job,
+    SliceJob& job,
     int strip,
-    sk_sp<SkSurface>& scratch,
+    std::unique_ptr<StripCanvas>& scratch,
     SkBitmap* reusable_scratch) {
   const int y0 = job.StripTop(strip);
   const int y1 = job.StripBottom(strip);
@@ -1862,46 +2903,79 @@ base::expected<SkPixmap, std::string> RasterStrip(
     if (!canvas) {
       return base::unexpected("could not draw on the image's rows");
     }
-    canvas->clear(SK_ColorTRANSPARENT);
     DrawSlice(job, canvas.get(), y0);
     return target;
   }
 
+  const int drawn_height = phase + bottom - top;
   if (!scratch) {
-    const SkImageInfo info = whole.info().makeWH(
-        whole.width(), job.strip_rows + 2 * job.margin + kDitherPeriod - 1);
+    // When a worker draws exactly one strip, the actual edges and dither
+    // phase are known. Only a reused canvas has to fit an interior strip.
+    const int height = job.one_strip_per_slot || job.strips == 1
+                           ? drawn_height
+                           : job.strip_rows + 2 * job.margin + kDitherPeriod - 1;
+    const SkImageInfo info = whole.info().makeWH(whole.width(), height);
     if (reusable_scratch && info.computeMinByteSize() <= kRetainedScratchBytes) {
       if (reusable_scratch->info() != info || !reusable_scratch->getPixels()) {
         reusable_scratch->reset();
-        if (!reusable_scratch->tryAllocPixels(info)) {
+        if (!reusable_scratch->tryAllocPixelsFlags(
+                info, SkBitmap::kZeroPixels_AllocFlag)) {
           return base::unexpected("could not allocate a strip surface");
         }
       }
-      scratch = SkSurfaces::WrapPixels(reusable_scratch->pixmap(), &job.props);
+      scratch = std::make_unique<StripCanvas>(*reusable_scratch, job.props);
     } else {
-      scratch = SkSurfaces::Raster(info, &job.props);
+      if (reusable_scratch) {
+        reusable_scratch->reset();
+      }
+      SkBitmap bitmap;
+      if (!bitmap.tryAllocPixelsFlags(info, SkBitmap::kZeroPixels_AllocFlag)) {
+        return base::unexpected("could not allocate a strip surface");
+      }
+      scratch = std::make_unique<StripCanvas>(bitmap, job.props);
     }
-    if (!scratch) {
-      return base::unexpected("could not allocate a strip surface");
-    }
+    job.scratch_bytes.fetch_add(info.computeMinByteSize(),
+                                std::memory_order_relaxed);
   }
-  SkCanvas* canvas = scratch->getCanvas();
+  SkCanvas* canvas = scratch.get();
+  const SkPixmap& source = scratch->pixels();
   canvas->restoreToCount(1);
   canvas->resetMatrix();
+  // Backdrop sampling clamps to the device bounds, not the clip. Letting
+  // it see the unused bottom of a strip blends transparent or stale rows
+  // into the edge. A view over the same storage needs no pixel copy.
+  std::unique_ptr<SkCanvas> edge;
+  if (job.reads_back && bottom == job.first_row + job.rows &&
+      drawn_height < source.height()) {
+    edge = SkCanvas::MakeRasterDirect(
+        source.info().makeWH(whole.width(), drawn_height),
+        source.writable_addr(), source.rowBytes(), &job.props);
+    if (!edge) {
+      return base::unexpected("could not draw on the strip edge");
+    }
+    canvas = edge.get();
+  }
+  if (!job.reads_back && job.margin > 0) {
+    scratch->SetOutput(
+        SkIRect::MakeXYWH(0, phase + y0 - top, whole.width(), y1 - y0));
+  } else if (phase != 0 || (!edge && drawn_height < source.height())) {
+    auto clear_band = [&](int first, int end) {
+      if (first < end) {
+        const SkIRect band = SkIRect::MakeLTRB(0, first, whole.width(), end);
+        source.erase(SkColors::kTransparent, &band);
+      }
+    };
+    clear_band(0, phase);
+    if (!edge) {
+      clear_band(drawn_height, source.height());
+    }
+  }
   canvas->save();
   canvas->clipRect(SkRect::MakeXYWH(
       0.0f, static_cast<float>(phase), static_cast<float>(whole.width()),
       static_cast<float>(bottom - top)));
-  // Cleared inside the clip: the rows drawn and copied are the only ones
-  // read, and a surface sized for the widest strip is mostly not them on a
-  // strip at the image's edge.
-  canvas->clear(SK_ColorTRANSPARENT);
   DrawSlice(job, canvas, top - phase);
   canvas->restore();
-  SkPixmap source;
-  if (!scratch->peekPixels(&source)) {
-    return base::unexpected("could not read the strip surface");
-  }
   if (job.encode_from_scratch) {
     if (!source.extractSubset(
             &target, SkIRect::MakeXYWH(0, phase + y0 - top, whole.width(),
@@ -2025,23 +3099,28 @@ class StripWorker {
                 slot < static_cast<int>(job_->scratch_cache->size())
             ? &(*job_->scratch_cache)[static_cast<size_t>(slot)]
             : nullptr;
-    sk_sp<SkSurface> scratch;
+    std::unique_ptr<StripCanvas> scratch;
     for (;;) {
-      int strip = -1;
-      {
+      int strip = slot;
+      if (!job_->one_strip_per_slot) {
         base::AutoLock lock(job_->lock);
         while (!job_->failed && job_->next >= job_->allowed &&
                job_->next < job_->strips) {
-          job_->cv.Wait();
+          job_->available.Wait();
         }
         if (job_->failed || job_->next >= job_->strips) {
           return;
         }
         strip = job_->next++;
+        if (!job_->order.empty()) {
+          strip = job_->order[strip];
+        }
       }
-      const base::TimeTicks strip_started = base::TimeTicks::Now();
+      const base::TimeTicks strip_started =
+          ProfileEnabled() ? base::TimeTicks::Now() : base::TimeTicks();
       auto rastered = RasterStrip(*job_, strip, scratch, reusable_scratch);
-      const base::TimeTicks strip_rastered = base::TimeTicks::Now();
+      const base::TimeTicks strip_rastered =
+          ProfileEnabled() ? base::TimeTicks::Now() : base::TimeTicks();
       // And encoded here, on this thread, while the others raster theirs.
       std::unique_ptr<EncodedBlock> block;
       if (rastered.has_value() && job_->block_encoder) {
@@ -2076,7 +3155,10 @@ class StripWorker {
         job_->done[strip] = 1;
         job_->blocks[strip] = std::move(block);
       }
-      job_->cv.Broadcast();
+      job_->completed.Signal();
+      if (job_->one_strip_per_slot || job_->failed) {
+        return;
+      }
     }
   }
 
@@ -2086,16 +3168,27 @@ class StripWorker {
 
 }  // namespace
 
-int PaintReadAround(const cc::DisplayItemList& list) {
+int PaintReadAround(const cc::DisplayItemList& list, bool* reads_back) {
   // A filter can report an unbounded reach -- a colour filter covers the
   // plane -- and this is a number other code does arithmetic on, so it is
   // clamped to something larger than any document blink lays out. Everything
   // that reads it treats "further than the image" and "as far as it goes" the
   // same way.
   constexpr double kMaxReadAround = 1 << 24;
-  return static_cast<int>(std::clamp(
-      std::ceil(static_cast<double>(ReadAroundExtent(list.paint_op_buffer()))),
-      0.0, kMaxReadAround));
+  // A backdrop can sample a shadow whose source lies outside its blur.
+  // Count both reaches, including shadows and filters in nested records.
+  PaintReach reach;
+  ReadAroundExtent(list.paint_op_buffer(), reach);
+  if (reach.backdrop > 0) {
+    SkNoDrawCanvas canvas(1, 1);
+    ExpandBackdropReach(list.paint_op_buffer(), canvas,
+                        cc::PlaybackParams(nullptr), reach.backdrop);
+  }
+  if (reads_back) {
+    *reads_back = reach.reads_back;
+  }
+  const double extent = static_cast<double>(reach.content) + reach.backdrop;
+  return static_cast<int>(std::clamp(std::ceil(extent), 0.0, kMaxReadAround));
 }
 
 class ImageStream::Impl {
@@ -2105,12 +3198,14 @@ class ImageStream::Impl {
        const SkSurfaceProps& props,
        SkBitmap* reusable_bitmap,
        std::vector<SkBitmap>* reusable_scratch,
+       ThumbnailHistory* thumbnails,
        ImageStreamStats* stats)
       : bitmap_(std::move(bitmap)),
         encoder_(std::move(encoder)),
         props_(props),
         reusable_bitmap_(reusable_bitmap),
         reusable_scratch_(reusable_scratch),
+        thumbnails_(thumbnails),
         stats_(stats) {}
 
   base::expected<void, std::string> AddSlice(
@@ -2147,17 +3242,29 @@ class ImageStream::Impl {
     // measuring a small page in strips: on the demo card, whose shadows
     // reach 100 rows, three strips of 200 rows each rastered 400 and the
     // raster took as long as the whole image did.
-    const bool one_strip =
+    const int raster_limit = EnvInt("SHOT_STRIP_RASTER_PIXELS",
+                                    static_cast<int>(kStripRasterPixels));
+    bool one_strip =
         whole_image &&
-        (static_cast<int64_t>(whole.width()) * rows <=
-             EnvInt("SHOT_STRIP_RASTER_PIXELS",
-                    static_cast<int>(kStripRasterPixels)) ||
+        (static_cast<int64_t>(whole.width()) * rows <= raster_limit ||
          EnvInt("SHOT_SINGLE_STRIP", 0) != 0);
     // The paint's own reach, in the list's coordinates. Two things are
     // measured from it: the rows a strip rasters outside itself, which is a
     // cost and so has a ceiling, and the row an image is needed down to,
     // which is not and does not.
-    const int reach = one_strip ? 0 : PaintReadAround(*job.list);
+    const int reach =
+        one_strip ? 0 : PaintReadAround(*job.list, &job.reads_back);
+    // Avoid cutting through a backdrop if the full canvas fits the byte
+    // budget of a single strip. This also avoids a stack of intermediate
+    // filter surfaces per worker. Encoding still runs in parallel. A zero
+    // raster limit explicitly requests strips.
+    if (whole_image && job.reads_back && raster_limit > 0 &&
+        static_cast<int64_t>(whole.rowBytes()) * rows <= kMaxStripBytes) {
+      one_strip = true;
+    }
+    if (EnvInt("SHOT_BAND_FILLS", 1) == 0) {
+      job.reads_back = true;
+    }
     if (!one_strip) {
       job.margin = static_cast<int>(std::clamp(
           std::ceil(reach * scale), 0.0,
@@ -2166,14 +3273,17 @@ class ImageStream::Impl {
     // After the margin, because the margin decides how tall a strip has to be
     // for the rows it rasters twice to stay a fraction of the rows it keeps.
     job.strip_rows =
-        one_strip ? rows : StripRowsFor(job.margin, whole.rowBytes());
+        one_strip ? rows : StripRowsFor(job.margin, whole.rowBytes(),
+                                        job.reads_back);
     job.strips = (rows + job.strip_rows - 1) / job.strip_rows;
     const bool uses_scratch =
         job.margin != 0 ||
         (job.device_origin + job.first_row) % kDitherPeriod != 0;
-    job.block_encoder = encoder_->SupportsBlocks() ? encoder_.get() : nullptr;
+    const int alignment = encoder_->BlockAlignment(whole_image, job.strip_rows);
+    job.block_encoder = alignment ? encoder_.get() : nullptr;
     job.encode_from_scratch =
-        job.block_encoder && job.strips > 1 && uses_scratch;
+        job.block_encoder && job.strips > 1 &&
+        (uses_scratch || !ImageStream::IsSmall(whole.width(), whole.height()));
     if (job.encode_from_scratch) {
       // The worker can encode its surface before drawing the next strip.
       // Keeping a second copy in the output bitmap would only add a copy
@@ -2195,9 +3305,16 @@ class ImageStream::Impl {
         bitmap_->retained() ||
         (job.encode_from_scratch && ImageStream::IsSmall(whole.width(),
                                                        whole.height()));
+    // Switching geometry or format must not keep yesterday's strip surfaces
+    // alive alongside a full bitmap that will never use them.
+    if (reusable_scratch_ &&
+        (!keep_small_buffers || job.strips == 1 || !uses_scratch)) {
+      reusable_scratch_->clear();
+    }
 
-    DecodedImages images(stats_);
+    DecodedImages images(stats_, thumbnails_);
     job.images = &images;
+    std::vector<int> photo_strips;
     // Which strip last draws each image, from where the images are drawn --
     // so that an image's bytes can go the moment its last strip is encoded.
     // One strip has no "last strip" to speak of: every image is needed until
@@ -2227,8 +3344,31 @@ class ImageStream::Impl {
           if (last_strips.contains(id)) {
             continue;
           }
+          const auto& rects = map->GetRectsForImage(id);
+          // When a photo spans a screenful of strips all the workers can be
+          // waiting on a single decode. Pick one strip well inside a photo
+          // to do that work early. Limit this to one-use, modest-size images
+          // and independently encoded strips with private pixel storage.
+          const auto& image = draw->paint_image();
+          if (job.encode_from_scratch && rects.size() == 1 &&
+              image.IsLazyGenerated() && !image.ShouldAnimate() &&
+              static_cast<int64_t>(image.width()) * image.height() <=
+                  (2 << 20)) {
+            const auto& rect = rects.front();
+            const double y =
+                (rect.y() - static_cast<double>(cull_rect.y())) * scale -
+                device_origin - device_top;
+            const double height = rect.height() * scale;
+            if (y > 0 && y < rows && height >= 3 * job.strip_rows &&
+                rect.width() * scale >= 256) {
+              const int strip = static_cast<int>(y) / job.strip_rows + 1;
+              if (strip < job.strips) {
+                photo_strips.push_back(strip);
+              }
+            }
+          }
           int bottom_css = 0;
-          for (const gfx::Rect& rect : map->GetRectsForImage(id)) {
+          for (const gfx::Rect& rect : rects) {
             bottom_css = std::max(bottom_css, rect.bottom());
           }
           // Past the rows that draw the image, by what an effect drawn from it
@@ -2259,27 +3399,27 @@ class ImageStream::Impl {
       images.SetLastStrips({}, job.strips - 1, {});
     }
 
-    auto account = [&](base::TimeDelta encoding, int threads)
-        -> base::expected<void, std::string> {
+    auto account = [&](base::TimeDelta encoding,
+                       int threads) -> base::expected<void, std::string> {
+      const size_t scratch = job.scratch_bytes.load(std::memory_order_relaxed);
       next_row_ += rows;
       stats_->encode += encoding;
       stats_->raster += base::TimeTicks::Now() - started - encoding;
       if (ProfileEnabled()) {
-        LOG(INFO) << "shot: profile slice rows=" << rows << " reach=" << reach
-                  << " margin=" << job.margin
-                  << " strip_rows=" << job.strip_rows
-                  << " strips=" << job.strips << " threads=" << threads
-                  << " direct_png=" << job.encode_from_scratch
-                  << " window_kb=" << (bitmap_->peak_bytes() >> 10)
-                  << " raster="
-                  << (base::TimeTicks::Now() - started - encoding)
-                         .InMillisecondsF()
-                  << " encode=" << encoding.InMillisecondsF();
+        LOG(INFO)
+            << "shot: profile slice rows=" << rows << " reach=" << reach
+            << " margin=" << job.margin << " strip_rows=" << job.strip_rows
+            << " strips=" << job.strips << " threads=" << threads
+            << " direct_blocks=" << job.encode_from_scratch
+            << " scratch_kb=" << (scratch >> 10)
+            << " window_kb=" << (bitmap_->peak_bytes() >> 10) << " raster="
+            << (base::TimeTicks::Now() - started - encoding).InMillisecondsF()
+            << " encode=" << encoding.InMillisecondsF();
       }
       stats_->strips += job.strips;
       stats_->threads = std::max(stats_->threads, threads);
       stats_->peak_window_bytes =
-          std::max(stats_->peak_window_bytes, bitmap_->peak_bytes());
+          std::max(stats_->peak_window_bytes, bitmap_->peak_bytes() + scratch);
       return base::ok();
     };
     if (job.strips == 1) {
@@ -2289,15 +3429,16 @@ class ImageStream::Impl {
       if (!bitmap_->CommitRows(job.StripTop(0), job.StripBottom(0))) {
         return base::unexpected("could not commit memory for the image's rows");
       }
-      sk_sp<SkSurface> scratch;
+      std::unique_ptr<StripCanvas> scratch;
       auto rastered = RasterStrip(job, 0, scratch, /*reusable_scratch=*/nullptr);
       if (!rastered.has_value()) {
         return base::unexpected(rastered.error());
       }
       const base::TimeTicks encode_started = base::TimeTicks::Now();
-      auto appended = encoder_->SupportsBlocks()
-                          ? EncodeInBlocks(job.StripTop(0), *rastered)
-                          : encoder_->Append(rows);
+      auto appended =
+          job.block_encoder
+              ? EncodeInBlocks(job.StripTop(0), *rastered, alignment)
+              : encoder_->Append(bitmap_->pixmap(), rows);
       const base::TimeDelta encoding = base::TimeTicks::Now() - encode_started;
       if (!appended.has_value()) {
         return base::unexpected(appended.error());
@@ -2328,8 +3469,12 @@ class ImageStream::Impl {
         << 20;
     const int by_budget = static_cast<int>(std::max<int64_t>(
         1, strip_budget / std::max<int64_t>(1, 2 * per_thread)));
+    // The strip budget does not include decoded photos. Workers covering
+    // the same photo wait on its decode while each keeps a full surface.
+    const int cores = base::SysInfo::NumberOfProcessors();
     const int max_threads =
-        EnvInt("SHOT_RASTER_THREADS", base::SysInfo::NumberOfProcessors());
+        EnvInt("SHOT_RASTER_THREADS",
+               photo_strips.empty() ? cores : std::min(cores, 12));
     // The budget takes threads away, down to kMinRasterThreads; on a page
     // whose rows are wide enough that one thread's strips exceed it, the
     // floor is what keeps the raster off a single core. An explicit
@@ -2340,6 +3485,29 @@ class ImageStream::Impl {
         16);
     // Strips that may be rastered ahead of the encoder.
     const int lookahead = threads + 2;
+    job.one_strip_per_slot = threads == job.strips;
+    if (!job.one_strip_per_slot && threads > 1 && !photo_strips.empty()) {
+      // Move just one strip to the front of each disjoint interval. No
+      // earlier strip is delayed by more than one slot, so the bounded
+      // lookahead always contains the next strip needed by the writer.
+      const int ahead = std::clamp(EnvInt("SHOT_DECODE_AHEAD", 640), 0, 4096) /
+                        job.strip_rows;
+      std::ranges::sort(photo_strips);
+      int begin = 1;
+      for (int strip : photo_strips) {
+        const int start = std::max(begin, strip - ahead);
+        if (start >= strip) {
+          continue;
+        }
+        if (job.order.empty()) {
+          job.order.resize(job.strips);
+          std::iota(job.order.begin(), job.order.end(), 0);
+        }
+        auto first = job.order.begin();
+        std::rotate(first + start, first + strip, first + strip + 1);
+        begin = strip + 1;
+      }
+    }
 
     {
       base::AutoLock lock(job.lock);
@@ -2354,10 +3522,8 @@ class ImageStream::Impl {
     }
 
     // Small captures keep strip surfaces, even without an output bitmap.
-    if (keep_small_buffers && reusable_scratch_) {
-      if (reusable_scratch_->size() < static_cast<size_t>(threads)) {
-        reusable_scratch_->resize(static_cast<size_t>(threads));
-      }
+    if (keep_small_buffers && uses_scratch && reusable_scratch_) {
+      reusable_scratch_->resize(static_cast<size_t>(threads));
       job.scratch_cache = reusable_scratch_.get();
     }
     StripWorker worker(job);
@@ -2368,7 +3534,7 @@ class ImageStream::Impl {
       {
         base::AutoLock lock(job.lock);
         job.failed = true;
-        job.cv.Broadcast();
+        job.available.Broadcast();
       }
       pool.Wait();
       return base::unexpected(std::move(error));
@@ -2380,7 +3546,7 @@ class ImageStream::Impl {
       {
         base::AutoLock lock(job.lock);
         while (!job.failed && !job.done[strip]) {
-          job.cv.Wait();
+          job.completed.Wait();
         }
         if (job.failed) {
           std::string error = job.error;
@@ -2395,7 +3561,8 @@ class ImageStream::Impl {
       // either way.
       auto appended =
           block ? encoder_->AppendBlock(std::move(block))
-                : encoder_->Append(job.StripBottom(strip) - job.StripTop(strip));
+                : encoder_->Append(bitmap_->pixmap(), job.StripBottom(strip) -
+                                                          job.StripTop(strip));
       encoding += base::TimeTicks::Now() - encode_started;
       if (!appended.has_value()) {
         return stop_pool(appended.error());
@@ -2416,8 +3583,13 @@ class ImageStream::Impl {
           return stop_pool("could not commit memory for the image's rows");
         }
         ++job.allowed;
+        if (job.allowed == job.strips) {
+          // All remaining workers must wake to observe the end of the job.
+          job.available.Broadcast();
+        } else {
+          job.available.Signal();
+        }
       }
-      job.cv.Broadcast();
     }
     pool.Wait();
 
@@ -2431,13 +3603,22 @@ class ImageStream::Impl {
   // encode was not overlapped with anything, and the one that most often is
   // the whole capture.
   base::expected<void, std::string> EncodeInBlocks(int first_row,
-                                                 const SkPixmap& pixels) {
+                                                   const SkPixmap& pixels,
+                                                   int alignment) {
     // Blocks of at least kMinBlockRows: below that the deflate window's
     // warm-up and a task's posting cost more than a thread saves. One block
     // is the plain path.
     constexpr int kMinBlockRows = 48;
     const int rows = pixels.height();
-    const int workers = std::clamp(rows / kMinBlockRows, 1, kMaxEncodeBlocks);
+    int workers = std::clamp(rows / kMinBlockRows, 1, kMaxEncodeBlocks);
+    // Chroma rows have to stay together. JPEG restart intervals must also
+    // have equal lengths, except for the last one.
+    int block_rows = 0;
+    if (alignment > 1) {
+      const int group = workers * alignment;
+      block_rows = (rows + group - 1) / group * alignment;
+      workers = (rows + block_rows - 1) / block_rows;
+    }
     if (workers == 1) {
       auto encoded = encoder_->EncodeBlock(first_row, pixels);
       if (!encoded.has_value()) {
@@ -2458,10 +3639,17 @@ class ImageStream::Impl {
       shared.blocks.resize(static_cast<size_t>(workers));
       shared.finished.assign(static_cast<size_t>(workers), 0);
     }
-    auto encode = [](RowEncoder* encoder, Shared* shared, const SkPixmap& pixels,
-                     int first_row, int workers, int index) {
-      const int top = pixels.height() * index / workers;
-      const int bottom = pixels.height() * (index + 1) / workers;
+    auto encode = [](RowEncoder* encoder, Shared* shared,
+                     const SkPixmap& pixels, int first_row, int workers,
+                     int block_rows, int index) {
+      auto boundary = [&](int i) {
+        if (i == workers) {
+          return pixels.height();
+        }
+        return block_rows ? i * block_rows : pixels.height() * i / workers;
+      };
+      const int top = boundary(index);
+      const int bottom = boundary(index + 1);
       SkPixmap block_pixels;
       CHECK(pixels.extractSubset(
           &block_pixels, SkIRect::MakeXYWH(0, top, pixels.width(), bottom - top)));
@@ -2479,13 +3667,18 @@ class ImageStream::Impl {
     // because this frame outlives every task it posted: it waits for each
     // block below before returning, on every path.
     for (int index = 1; index < workers; ++index) {
-      base::ThreadPool::PostTask(
-          FROM_HERE, {base::TaskPriority::USER_BLOCKING},
+      if (!base::ThreadPool::PostTask(
+          FROM_HERE, {base::TaskPriority::USER_BLOCKING,
+                      base::TaskShutdownBehavior::BLOCK_SHUTDOWN},
           base::BindOnce(encode, base::Unretained(encoder_.get()),
                          base::Unretained(&shared), pixels, first_row, workers,
-                         index));
+                         block_rows, index))) {
+        // A rejected task cannot signal shared.done.
+        encode(encoder_.get(), &shared, pixels, first_row, workers, block_rows,
+               index);
+      }
     }
-    encode(encoder_.get(), &shared, pixels, first_row, workers, 0);
+    encode(encoder_.get(), &shared, pixels, first_row, workers, block_rows, 0);
     for (int index = 0; index < workers; ++index) {
       std::unique_ptr<EncodedBlock> block;
       {
@@ -2541,6 +3734,7 @@ class ImageStream::Impl {
   const raw_ptr<SkBitmap> reusable_bitmap_;
   // The caller's kept strip surfaces, used only for small captures.
   const raw_ptr<std::vector<SkBitmap>> reusable_scratch_;
+  const raw_ptr<ThumbnailHistory> thumbnails_;
   const raw_ptr<ImageStreamStats> stats_;
   int next_row_ = 0;
 };
@@ -2558,36 +3752,64 @@ base::expected<std::unique_ptr<ImageStream>, std::string> ImageStream::Create(
     bool opaque,
     const SkSurfaceProps& props,
     base::File output,
-    SkBitmap* reusable_bitmap,
-    std::vector<SkBitmap>* reusable_scratch) {
+    ImageBuffers& buffers,
+    bool retain_encoded) {
   const SkImageInfo info = SkImageInfo::MakeN32Premul(width, height);
+  const int quality = request.quality.value_or(kDefaultLossyQuality);
+  static const bool allow_thumbnails = EnvInt("SHOT_THUMBNAILS", 1) != 0;
+  if (retain_encoded && allow_thumbnails && IsSmall(width, height)) {
+    if (!buffers.thumbnails) {
+      buffers.thumbnails = std::make_unique<ThumbnailHistory>();
+    }
+  } else {
+    buffers.thumbnails.reset();
+  }
+  static const bool allow_png = EnvInt("SHOT_PNG_HISTORY", 1) != 0;
+  static const bool allow_jpeg = EnvInt("SHOT_JPEG_HISTORY", 1) != 0;
+  if (retain_encoded && IsSmall(width, height) &&
+      ((allow_png && request.type == "png") ||
+       (allow_jpeg && request.type == "jpeg"))) {
+    const std::optional<int> jpeg_quality =
+        request.type == "jpeg" ? std::optional(quality) : std::nullopt;
+    if (!buffers.blocks || buffers.blocks->width != width ||
+        buffers.blocks->opaque != opaque ||
+        buffers.blocks->jpeg_quality != jpeg_quality) {
+      buffers.blocks = std::make_unique<ImageBuffers::BlockHistory>();
+      buffers.blocks->width = width;
+      buffers.blocks->opaque = opaque;
+      buffers.blocks->jpeg_quality = jpeg_quality;
+    }
+  } else {
+    buffers.blocks.reset();
+  }
+  static const bool allow_webp = EnvInt("SHOT_WEBP_HISTORY", 1) != 0;
+  if (retain_encoded && allow_webp && request.type == "webp" &&
+      IsSmall(width, height)) {
+    if (!buffers.webp) {
+      buffers.webp = std::make_unique<WebpHistory>();
+    }
+  } else {
+    buffers.webp.reset();
+  }
+  const bool uses_blocks = request.type == "png" || request.type == "jpeg" ||
+                           (request.type == "webp" && quality < 100);
   std::unique_ptr<WindowedBitmap> bitmap =
-      request.type == "png" ? WindowedBitmap::Describe(info)
-                            : WindowedBitmap::Create(info, reusable_bitmap);
+      uses_blocks ? WindowedBitmap::Describe(info)
+                  : WindowedBitmap::Create(info, &buffers.bitmap);
   if (!bitmap) {
     return base::unexpected("could not reserve a " +
                             base::NumberToString(width) + "x" +
                             base::NumberToString(height) + " bitmap");
   }
-  // PNG only needs the image description here; each block supplies its pixels.
-  // Other encoders see one contiguous pixmap. Mark it opaque when promised,
-  // so that PNG writes RGB and WebP skips the alpha plane.
-  SkPixmap whole = bitmap->pixmap();
-  if (opaque) {
-    whole.reset(whole.info().makeAlphaType(kOpaque_SkAlphaType), whole.addr(),
-                whole.rowBytes());
-  }
-  auto encoder =
-      MakeRowEncoder(whole, request, opaque,
-                     request.quality.value_or(kDefaultLossyQuality),
-                     std::move(output));
+  auto encoder = MakeRowEncoder(*bitmap, request, opaque, quality,
+                                std::move(output), buffers);
   if (!encoder.has_value()) {
     return base::unexpected(encoder.error());
   }
   auto stream = base::WrapUnique(new ImageStream(nullptr));
-  stream->impl_ = std::make_unique<Impl>(std::move(bitmap), std::move(*encoder),
-                                         props, reusable_bitmap, reusable_scratch,
-                                         &stream->stats_);
+  stream->impl_ = std::make_unique<Impl>(
+      std::move(bitmap), std::move(*encoder), props, &buffers.bitmap,
+      &buffers.scratch, buffers.thumbnails.get(), &stream->stats_);
   return stream;
 }
 

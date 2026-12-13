@@ -318,21 +318,13 @@ bool ParseMetadataLegacy(const std::vector<std::string_view>& meta_data,
   return true;
 }
 
-}  // namespace
-
-bool DataURL::Parse(const GURL& url,
-                    std::string* mime_type,
-                    std::string* charset,
-                    std::string* data) {
-  if (!url.is_valid() || !url.has_scheme())
-    return false;
-
+bool ParseDataURLContent(std::string_view content,
+                         std::string* mime_type,
+                         std::string* charset,
+                         std::string* data) {
   DCHECK(mime_type->empty());
   DCHECK(charset->empty());
   DCHECK(!data || data->empty());
-
-  // Avoid copying the URL content which can be expensive for large URLs.
-  std::string_view content = url.GetContentPiece();
 
   std::optional<std::pair<std::string_view, std::string_view>>
       media_type_and_body = base::SplitStringOnce(content, ',');
@@ -468,17 +460,41 @@ bool DataURL::Parse(const GURL& url,
   return true;
 }
 
+}  // namespace
+
+bool DataURL::Parse(const GURL& url,
+                    std::string* mime_type,
+                    std::string* charset,
+                    std::string* data) {
+  return url.is_valid() && url.has_scheme() &&
+         ParseDataURLContent(url.GetContentPiece(), mime_type, charset, data);
+}
+
 Error DataURL::BuildResponse(const GURL& url,
                              std::string_view method,
                              std::string* mime_type,
                              std::string* charset,
                              std::string* data,
                              scoped_refptr<HttpResponseHeaders>* headers) {
+  if (!url.is_valid() || !url.has_scheme()) {
+    return ERR_INVALID_URL;
+  }
+  return BuildResponseFromContent(url.GetContentPiece(), method, mime_type,
+                                  charset, data, headers);
+}
+
+Error DataURL::BuildResponseFromContent(
+    std::string_view content,
+    std::string_view method,
+    std::string* mime_type,
+    std::string* charset,
+    std::string* data,
+    scoped_refptr<HttpResponseHeaders>* headers) {
   DCHECK(data);
   DCHECK(!*headers);
 
   std::string parsed_mime_type;
-  if (!DataURL::Parse(url, &parsed_mime_type, charset, data)) {
+  if (!ParseDataURLContent(content, &parsed_mime_type, charset, data)) {
     return ERR_INVALID_URL;
   }
 

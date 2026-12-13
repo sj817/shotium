@@ -51,12 +51,17 @@ namespace blink {
 class AssociatedInterfaceProvider;
 class Frame;
 class HTMLFrameOwnerElement;
+class KURL;
 class LocalFrame;
 class URLLoader;
 
 class CORE_EXPORT LocalFrameClient : public FrameClient {
  public:
   ~LocalFrameClient() override = default;
+
+  // An embedder that will immediately install HTML can use the new frame's
+  // first document, with its final URL, instead of replacing about:blank.
+  virtual const KURL* InitialSynchronousHTMLURL() const { return nullptr; }
 
   virtual base::UnguessableToken GetDevToolsFrameToken() const {
     return base::UnguessableToken::Create();

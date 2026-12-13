@@ -49,6 +49,8 @@
 
 namespace blink {
 
+class FontFaceRangeCache;
+
 namespace detail {
 
 template <typename...>
@@ -694,6 +696,9 @@ class CORE_EXPORT CSSParserTokenStream {
 
   void PopBlockStack() { tokenizer_.block_stack_.pop_back(); }
 
+  // Stack-scoped. Entries refer only to ranges parsed from this input.
+  friend class FontFaceRangeCache;
+  FontFaceRangeCache* font_range_cache_ = nullptr;
   CSSTokenizer tokenizer_;
   CSSParserToken next_;
 #if DCHECK_IS_ON()

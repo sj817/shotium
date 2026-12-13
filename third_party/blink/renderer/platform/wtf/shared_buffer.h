@@ -60,6 +60,7 @@ class WTF_EXPORT SegmentedBuffer {
 
     size_t start_position() const { return start_position_; }
     const Vector<char>& data() const { return data_; }
+    Vector<char> TakeData() && { return std::move(data_); }
 
    private:
     size_t start_position_;

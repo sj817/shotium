@@ -221,6 +221,7 @@ skia_core_sources = [
   "$_src/core/SkBlitBWMaskTemplate.h",
   "$_src/core/SkBlitMask.h",
   "$_src/core/SkBlitMask_opts.cpp",
+  "$_src/core/SkBlitMask_opts_ml3.cpp",
   "$_src/core/SkBlitMask_opts_ssse3.cpp",
   "$_src/core/SkBlitRow.h",
   "$_src/core/SkBlitRow_D32.cpp",

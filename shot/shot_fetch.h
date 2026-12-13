@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 
 #include "base/functional/callback.h"
@@ -17,6 +18,7 @@
 #include "net/base/io_buffer.h"
 #include "net/http/http_response_headers.h"
 #include "net/url_request/url_request.h"
+#include "third_party/blink/renderer/platform/wtf/shared_buffer.h"
 #include "url/gurl.h"
 #include "url/origin.h"
 
@@ -31,7 +33,7 @@ namespace shot {
 //
 // The claim outlives the request on purpose. A fetch that has finished does
 // not stop costing anything: its body is moved to the loader, which holds it
-// until the data pipe has carried it into blink. Giving the budget back when
+// until it has handed it over to Blink. Giving the budget back when
 // the request ended would have counted a body out while it was still in the
 // process -- and on a page whose subresources all answer from the disk cache,
 // which is the case the budget was written for, that is every body at once.
@@ -80,10 +82,13 @@ struct FetchResult {
   GURL final_url;
 
   scoped_refptr<const net::HttpResponseHeaders> headers;
-  std::string body;
+  // The HTML parser takes ownership of a string. Other resources take Blink's
+  // segmented storage directly. Only the selected destination receives bytes.
+  std::optional<std::string> document;
+  blink::SegmentedBuffer body;
   bool was_cached = false;
 
-  // What `body` costs against the read budget. Held by whoever holds the
+  // What the bytes cost against the read budget. Held by whoever holds the
   // body: destroy it, or move it somewhere that outlives the bytes, but do
   // not drop it while the bytes are still around.
   FetchCharge charge;
@@ -103,7 +108,8 @@ class ShotFetch : public net::URLRequest::Delegate {
  public:
   using DoneCallback = base::OnceCallback<void(FetchResult)>;
 
-  ShotFetch();
+  enum class Target { kResource, kDocument };
+  explicit ShotFetch(Target target = Target::kResource);
   ShotFetch(const ShotFetch&) = delete;
   ShotFetch& operator=(const ShotFetch&) = delete;
   ~ShotFetch() override;
@@ -161,8 +167,10 @@ class ShotFetch : public net::URLRequest::Delegate {
   bool Consume(int bytes_read);
   void Finish(int net_error);
 
+  class ReadBuffer;
   std::unique_ptr<net::URLRequest> request_;
-  scoped_refptr<net::IOBufferWithSize> buffer_;
+  scoped_refptr<ReadBuffer> buffer_;
+  size_t received_ = 0;
   DoneCallback done_;
   FetchResult result_;
   int redirects_ = 0;

@@ -41,8 +41,9 @@ public:
     ~SkMipmap() override;
     // Allocate and fill-in a mipmap. If computeContents is false, we just allocated
     // and compute the sizes/rowbytes, but leave the pixel-data uninitialized.
+    // A positive limit builds only a prefix for a known sampling level.
     static SkMipmap* Build(const SkPixmap& src, SkDiscardableFactoryProc,
-                           bool computeContents = true);
+                           bool computeContents = true, int maxLevels = 0);
 
     static SkMipmap* Build(const SkBitmap& src, SkDiscardableFactoryProc);
 

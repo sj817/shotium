@@ -5,11 +5,18 @@
 #ifndef THIRD_PARTY_BLINK_RENDERER_PLATFORM_IMAGE_DECODERS_RW_BUFFER_H_
 #define THIRD_PARTY_BLINK_RENDERER_PLATFORM_IMAGE_DECODERS_RW_BUFFER_H_
 
+#include <memory>
+
 #include "base/containers/span.h"
 #include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
 #include "third_party/blink/renderer/platform/platform_export.h"
+#include "third_party/blink/renderer/platform/wtf/forward.h"
 #include "third_party/blink/renderer/platform/wtf/thread_safe_ref_counted.h"
+
+namespace base {
+class MemoryMappedFile;
+}  // namespace base
 
 namespace blink {
 
@@ -70,6 +77,10 @@ class PLATFORM_EXPORT RWBuffer {
    */
   void Append(base::span<const uint8_t> buffer, size_t reserve = 0);
 
+  // Transfer complete, non-empty blocks into a newly constructed buffer.
+  void Adopt(Vector<Vector<char>>&& blocks);
+  void Adopt(std::unique_ptr<base::MemoryMappedFile> mapping);
+
   scoped_refptr<ROBuffer> MakeROBufferSnapshot() const;
 
   // This should only be called from the same thread that we are creating the
@@ -81,6 +92,8 @@ class PLATFORM_EXPORT RWBuffer {
   void Validate() const;
 
  private:
+  void AdoptHead(size_t size);
+
   raw_ptr<BufferHead> head_ = nullptr;
   raw_ptr<BufferBlock> tail_ = nullptr;
   size_t total_used_ = 0;

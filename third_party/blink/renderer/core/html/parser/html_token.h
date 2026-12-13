@@ -112,7 +112,9 @@ class HTMLToken {
   class Attribute {
    public:
     AtomicString GetName() const { return name_.AsAtomicString(); }
-    AtomicString GetValue() const { return value_.AsAtomicString(); }
+    AtomicString GetValue() const {
+      return literal_.IsNull() ? value_.AsAtomicString() : literal_;
+    }
 
     const UCharLiteralBuffer<32>& NameBuffer() const { return name_; }
 
@@ -123,16 +125,30 @@ class HTMLToken {
     bool NameIsEmpty() const { return name_.IsEmpty(); }
     void AppendToName(UChar c) { name_.AddChar(c); }
 
-    String Value() const { return value_.AsString(); }
+    String Value() const {
+      return literal_.IsNull() ? value_.AsString() : literal_.GetString();
+    }
 
-    void AppendToValue(UChar c) { value_.AddChar(c); }
-    void ClearValue() { value_.clear(); }
+    void SetLiteral(const StringView& text) {
+      DCHECK(value_.IsEmpty() && literal_.IsNull());
+      literal_ = AtomicString(text);
+    }
+    void AppendToValue(UChar c) {
+      DCHECK(literal_.IsNull());
+      value_.AddChar(c);
+    }
+    void ClearValue() {
+      literal_ = AtomicString();
+      value_.clear();
+    }
 
    private:
     // TODO(chromium:1204030): Do a more rigorous study and select a
     // better-informed inline capacity.
     UCharLiteralBuffer<32> name_;
     UCharLiteralBuffer<32> value_;
+    // Only for a complete quoted value requiring no preprocessing.
+    AtomicString literal_;
   };
 
   typedef Vector<Attribute, kAttributePrealloc> AttributeList;
@@ -334,6 +350,11 @@ class HTMLToken {
     current_attribute_->AppendToValue(character);
   }
 
+  void SetLiteralAttributeValue(const StringView& text) {
+    DCHECK(type_ == kStartTag || type_ == kEndTag);
+    current_attribute_->SetLiteral(text);
+  }
+
   const AttributeList& Attributes() const {
     DCHECK(type_ == kStartTag || type_ == kEndTag);
     return attributes_;
@@ -359,6 +380,12 @@ class HTMLToken {
   const DataVector& Characters() const {
     DCHECK_EQ(type_, kCharacter);
     return data_;
+  }
+
+  template <typename Char>
+  void AppendLiteralRun(base::span<const Char> chars) {
+    DCHECK(type_ == kCharacter || type_ == kComment);
+    data_.AppendRun(chars);
   }
 
   ALWAYS_INLINE void AppendToCharacter(char character) {

@@ -19,13 +19,17 @@
   },
   "type": "module",
   "packageManager": "pnpm@9.15.9",
-  "main": "./dist/index.js",
+  "main": "./dist/index.cjs",
   "types": "./dist/index.d.ts",
   "bin": {
     "shotium": "./dist/cli.js"
   },
   "exports": {
     ".": {
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      },
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },

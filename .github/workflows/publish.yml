@@ -259,7 +259,7 @@ jobs:
           pnpm run build
           node -e '
             const fs = require("fs");
-            for (const f of ["dist/index.js", "dist/index.d.ts",
+            for (const f of ["dist/index.js", "dist/index.cjs", "dist/index.d.ts", "dist/index.d.cts",
                              "dist/daemon_main.js"]) {
               if (!fs.existsSync(f)) throw new Error("no " + f);
             }

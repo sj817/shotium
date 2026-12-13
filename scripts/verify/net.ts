@@ -6,8 +6,8 @@
 // used across worker processes, and that networkidle waits for something a
 // plain load would not.
 //
-// The strongest check here is the last one in section 1: the same document,
-// served over http and read off the disk, must render to the same bytes. The
+// The strongest check in section 1 compares the same document,
+// served over http and read off the disk. Both must render the same bytes. The
 // transport is not supposed to be visible in the picture, and comparing
 // digests is how that stops being an assumption.
 //
@@ -20,6 +20,7 @@ import http from 'node:http';
 import type {AddressInfo} from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import {gzipSync} from 'node:zlib';
 
 import {cac} from 'cac';
 
@@ -59,6 +60,7 @@ const CONTENT_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
   '.css': 'text/css',
   '.png': 'image/png',
+  '.webp': 'image/webp',
 };
 
 interface Fixture {
@@ -100,6 +102,51 @@ function serve(root: string, state: Fixture): Promise<http.Server> {
     if (url === '/r/pic.png') {
       res.writeHead(302, {Location: '/pic.png', 'Content-Length': '0'});
       res.end();
+      return;
+    }
+    if (url === '/chunked.webp' || url === '/extra.webp' || url === '/short.webp') {
+      // A RIFF size can be smaller or larger than the response. Split the
+      // prefix and send the rest without Content-Length.
+      const image = readFileSync(path.join(root, 'picture.webp'));
+      res.writeHead(200, {'Content-Type': 'image/webp', 'Cache-Control': 'no-store'});
+      res.write(image.subarray(0, 4095));
+      res.write(image.subarray(4095, 65537));
+      if (url !== '/short.webp') res.write(image.subarray(65537));
+      if (url === '/extra.webp') res.write(Buffer.alloc(70000));
+      res.end();
+      return;
+    }
+    if (url === '/truncated.css') {
+      // A complete rule followed by a short read is still a failed response.
+      const body = Buffer.from(STYLE_CSS + ' '.repeat(70000));
+      res.writeHead(200, {'Content-Type': 'text/css', 'Cache-Control': 'no-store',
+                          'Content-Length': body.length + 100, Connection: 'close'});
+      res.end(body);
+      return;
+    }
+    if (url === '/chunked.css' || url === '/gzip.css' || url === '/sized.css') {
+      // Put every rule after a complete 64 KiB block. The compressed length
+      // says nothing about how many bytes the URLRequest will deliver.
+      const body = Buffer.from('/*' + 'x'.repeat(140000) + '*/' + STYLE_CSS);
+      const headers = {'Content-Type': 'text/css', 'Cache-Control': 'no-store'};
+      if (url === '/chunked.css') {
+        res.writeHead(200, headers);
+        res.write(body.subarray(0, 4095));
+        res.write(body.subarray(4095, 65537));
+        res.end(body.subarray(65537));
+      } else {
+        const compress = url === '/gzip.css';
+        const bytes = compress ? gzipSync(body) : body;
+        res.writeHead(200, {...headers, 'Content-Length': bytes.length, ...(compress && {'Content-Encoding': 'gzip'})});
+        res.end(bytes);
+      }
+      return;
+    }
+    if (url === '/delayed.ttf') {
+      await sleep(65);
+      const body = readFileSync(path.join(root, 'delayed.ttf'));
+      res.writeHead(200, {'Content-Type': 'font/ttf', 'Content-Length': body.length, 'Cache-Control': 'no-store'});
+      res.end(body);
       return;
     }
     if (url === '/slow.css') {
@@ -177,7 +224,66 @@ async function main(exeArg: string, httpsProbe: string): Promise<number> {
     [header, filePng] = await worker.ask({file: path.join(root, 'index.html'), allowFileAccess: true, ...viewport});
     checks.check(header.ok === true, 'the same page renders over file:', err(header));
     checks.check(sha256(httpPng) === sha256(filePng), 'http and file: produce byte-identical images');
+    writeFileSync(path.join(root, 'plain.html'), INDEX_HTML.replace('<link rel="stylesheet" href="style.css">', ''));
+    writeFileSync(path.join(root, 'truncated.html'), INDEX_HTML.replace('style.css', 'truncated.css'));
+    const [plainHeader, plain] = await worker.ask({file: `${base}/plain.html`, ...viewport});
+    const [shortHeader, short] = await worker.ask({file: `${base}/truncated.html`, ...viewport});
+    checks.check(plainHeader.ok === true && shortHeader.ok === true && !plain.equals(filePng) &&
+                 short.equals(plain) && (state.counts['/truncated.css'] ?? 0) > 0,
+                 'an interrupted stylesheet contributes no partial rules', err(shortHeader));
+    for (const name of ['chunked', 'gzip', 'sized']) {
+      writeFileSync(path.join(root, `${name}.html`), INDEX_HTML.replace('style.css', `${name}.css`));
+      const [h, png] = await worker.ask({file: `${base}/${name}.html`, ...viewport});
+      checks.check(h.ok === true && png.equals(filePng),
+                   `${name} CSS retains the rules in its last block`, err(h));
+    }
+    const webp = readFileSync(resolve('shot/testdata/bilibili/images/embedded-12e3a7b992a46241.webp'));
+    writeFileSync(path.join(root, 'picture.webp'), webp);
+    const page = (name: string) => `<!doctype html><img width="192" src="${name}.webp">`;
+    const picture = path.join(root, 'picture.html');
+    writeFileSync(picture, page('picture'));
+    const [reference, local] = await worker.ask({file: picture, allowFileAccess: true, ...viewport});
+    for (const name of ['picture', 'short', 'chunked', 'extra']) {
+      const html = page(name);
+      writeFileSync(path.join(root, `image-${name}.html`), html);
+      const [h, png] = await worker.ask({file: `${base}/image-${name}.html`, ...viewport});
+      const received = name === 'short' ? 65537 : webp.length + (name === 'extra' ? 70000 : 0);
+      const stats = h.stats as {bytes?: number} | undefined;
+      checks.check(reference.ok === true && h.ok === true && stats?.bytes === Buffer.byteLength(html) + received &&
+                   png.equals(local) === (name !== 'short'),
+                   `${name} WebP accounts for the response through EOF`, err(h));
+    }
+
+    // Keep an active font load alive while earlier pages can be collected.
+    // Both controls render on this host, independently of the response URL.
+    checks.section('font loading across collections');
+    const face = readFileSync(resolve('shot/testdata/ahem.ttf'));
+    const fontPath = path.join(root, 'delayed.ttf');
+    const sheet = '@font-face{font-family:TestFace;src:url(delayed.ttf);font-display:block}';
+    const line = '<p style="font:36px TestFace,serif">WWWiii</p>';
+    const testPage = path.join(root, 'font.html');
+    const disk = {file: testPage, allowFileAccess: true, ...viewport};
+    writeFileSync(testPage, `<!doctype html>${line}`);
+    const [fallbackHeader, fallback] = await worker.ask(disk);
+    writeFileSync(fontPath, face);
+    writeFileSync(testPage, `<!doctype html><style>${sheet}</style>${line}`);
+    const [fontHeader, loaded] = await worker.ask(disk);
+    checks.check(fallbackHeader.ok === true && fontHeader.ok === true && !loaded.equals(fallback),
+                 'the reference font differs from system fallback');
     await worker.close();
+
+    worker = new ServeWorker(exe, [], {...process.env, SHOT_WAIT_GC_MB: '1'});
+    try {
+      for (const [i, valid] of [true, false, true].entries()) {
+        writeFileSync(fontPath, valid ? face : Buffer.alloc(128));
+        const [h, image] = await worker.ask({file: `${base}/font.html`, ...viewport});
+        checks.check(h.ok === true && state.counts['/delayed.ttf'] === i + 1 &&
+                     image.equals(valid ? loaded : fallback),
+                     `delayed font request ${i + 1} renders with ${valid ? 'Ahem' : 'fallback'}`, err(h));
+      }
+    } finally {
+      await worker.close();
+    }
 
     checks.section('2. the disk cache survives the worker that filled it');
     const before = {...state.counts};

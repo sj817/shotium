@@ -15,6 +15,7 @@
 #include "src/core/SkMathPriv.h"
 #include "src/core/SkMipmapBuilder.h"
 
+#include <algorithm>
 #include <new>
 
 //
@@ -43,7 +44,7 @@ size_t SkMipmap::AllocLevelsSize(int levelCount, size_t pixelSize) {
 }
 
 SkMipmap* SkMipmap::Build(const SkPixmap& src, SkDiscardableFactoryProc fact,
-                          bool computeContents) {
+                          bool computeContents, int maxLevels) {
     if (src.width() <= 1 && src.height() <= 1) {
         return nullptr;
     }
@@ -54,7 +55,10 @@ SkMipmap* SkMipmap::Build(const SkPixmap& src, SkDiscardableFactoryProc fact,
     // whip through our loop to compute the exact size needed
     size_t size = 0;
     int countLevels = ComputeLevelCount(src.width(), src.height());
-    for (int currentMipLevel = countLevels; currentMipLevel >= 0; currentMipLevel--) {
+    if (maxLevels > 0) {
+        countLevels = std::min(countLevels, maxLevels);
+    }
+    for (int currentMipLevel = 0; currentMipLevel < countLevels; ++currentMipLevel) {
         SkISize mipSize = ComputeLevelSize(src.width(), src.height(), currentMipLevel);
         size += SkColorTypeMinRowBytes(ct, mipSize.fWidth) * mipSize.fHeight;
     }

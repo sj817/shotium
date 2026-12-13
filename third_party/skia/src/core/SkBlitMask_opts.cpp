@@ -21,6 +21,7 @@ namespace SkOpts {
     DEFINE_DEFAULT(blit_mask_d32_a8);
 
     void Init_BlitMask_ssse3();
+    void Init_BlitMask_ml3();
 
     static bool init() {
     #if defined(SK_ENABLE_OPTIMIZE_SIZE)
@@ -28,6 +29,9 @@ namespace SkOpts {
     #elif defined(SK_CPU_X86)
         #if SK_CPU_X64_LEVEL < SK_CPU_X64_LEVEL_SSSE3
             if (SkCpu::Supports(SkX64::SSSE3)) { Init_BlitMask_ssse3(); }
+        #endif
+        #if SK_CPU_X64_LEVEL < SK_CPU_X64_LEVEL_AVX2
+            if (SkCpu::Supports(SkX64::ML3)) { Init_BlitMask_ml3(); }
         #endif
     #endif
       return true;

@@ -31,6 +31,7 @@
 
 #include "third_party/blink/renderer/platform/fonts/shaping/harfbuzz_shaper.h"
 
+#include <hb-aat.h>
 #include <hb-ot.h>
 #include <hb.h>
 #include <unicode/uchar.h>
@@ -48,6 +49,7 @@
 #include "base/numerics/safe_conversions.h"
 #include "build/build_config.h"
 #include "third_party/blink/renderer/platform/fonts/font.h"
+#include "third_party/blink/renderer/platform/fonts/font_data_for_range_set.h"
 #include "third_party/blink/renderer/platform/fonts/font_description.h"
 #include "third_party/blink/renderer/platform/fonts/font_fallback_iterator.h"
 #include "third_party/blink/renderer/platform/fonts/font_fallback_priority.h"
@@ -448,6 +450,22 @@ HarfBuzzShaper::FallbackFontStage ChangeStageToVS(
       // We should not call this function on the second fallback pass.
       NOTREACHED();
   }
+}
+
+// A missing glyph could become a real glyph through a font substitution.
+// Check the same face HarfBuzz will shape, including Apple layout tables.
+bool NoHanSubstitution(const FontDataForRangeSet& data, float size) {
+  if (data.IsEntireRange()) {
+    return false;
+  }
+  HarfBuzzFace* face = data.FontData()->PlatformData().GetHarfBuzzFace();
+  if (!face) {
+    return false;
+  }
+  hb_face_t* hb_face = hb_font_get_face(face->GetScaledFont(
+      data.Ranges(), HarfBuzzFace::kNoVerticalLayout, size));
+  return !hb_ot_layout_has_substitution(hb_face) &&
+         !hb_aat_layout_has_substitution(hb_face);
 }
 
 void QueueCharacters(RangeContext* range_data,
@@ -915,6 +933,12 @@ void HarfBuzzShaper::ShapeSegment(
   }
   FontDataForRangeSet* current_font_data_for_range_set = nullptr;
   FallbackFontStage fallback_stage = kIntermediate;
+  const bool check_han =
+      segment.script == USCRIPT_HAN && !text_.Is8Bit() &&
+      !needs_caps_handling && !han_kerning.MayApply() &&
+      font_description.Orientation() == FontOrientation::kHorizontal &&
+      range_data->text_direction == TextDirection::kLtr;
+  bool no_substitution = false;
   // Variation selector mode should be always set to default at the
   // beginning of the segment shaping run.
   VariationSelectorMode variation_selector_mode =
@@ -951,6 +975,12 @@ void HarfBuzzShaper::ShapeSegment(
         DCHECK(range_data->reshape_queue.empty());
         break;
       }
+      // Small queues do not justify checking the face's layout tables.
+      no_substitution =
+          check_han && range_data->reshape_queue.size() >= 4 &&
+          fallback_stage == kIntermediate &&
+          NoHanSubstitution(*current_font_data_for_range_set,
+                            font_description.SpecifiedSize());
       font_cycle_queued = false;
       continue;
     }
@@ -995,6 +1025,25 @@ void HarfBuzzShaper::ShapeSegment(
                                       current_queue_item.num_characters_);
     DCHECK_GT(shape_end, shape_start);
     CheckTextEnd(shape_start, shape_end);
+
+    // A family with many unicode-range subsets can leave hundreds of
+    // short fragments on the same fallback queue. Basic unified ideographs
+    // here have no decomposition or combining characters. If the entire
+    // fragment falls outside this face and no substitution is possible,
+    // the output would be one missing run. Queue it just as extraction
+    // does. Keep selectors, punctuation and the final font on the full path.
+    if (no_substitution && fallback_stage == kIntermediate &&
+        std::ranges::all_of(
+            text_.Span16().subspan(shape_start, shape_end - shape_start),
+            [&](UChar c) {
+              return c >= 0x4e00 && c <= 0x9fff &&
+                     !current_font_data_for_range_set->Contains(c);
+            })) {
+      QueueCharacters(range_data, font_data, font_cycle_queued,
+                      {shape_start, shape_end - shape_start, 0, 0},
+                      fallback_stage);
+      continue;
+    }
 
     CaseMapIntend case_map_intend = CaseMapIntend::kKeepSameCase;
     if (needs_caps_handling) {

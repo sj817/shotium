@@ -186,18 +186,12 @@ class PLATFORM_EXPORT FontCache final {
                                          int32_t font_height);
   static void SetStatusFontMetrics(const AtomicString& family_name,
                                    int32_t font_height);
-  static int32_t MenuFontHeight() { return menu_font_height_; }
-  static const AtomicString& MenuFontFamily() {
-    return *menu_font_family_name_;
-  }
-  static int32_t SmallCaptionFontHeight() { return small_caption_font_height_; }
-  static const AtomicString& SmallCaptionFontFamily() {
-    return *small_caption_font_family_name_;
-  }
-  static int32_t StatusFontHeight() { return status_font_height_; }
-  static const AtomicString& StatusFontFamily() {
-    return *status_font_family_name_;
-  }
+  static int32_t MenuFontHeight();
+  static const AtomicString& MenuFontFamily();
+  static int32_t SmallCaptionFontHeight();
+  static const AtomicString& SmallCaptionFontFamily();
+  static int32_t StatusFontHeight();
+  static const AtomicString& StatusFontFamily();
 
   const SimpleFontData* GetFallbackFamilyNameFromHardcodedChoices(
       const FontDescription&,

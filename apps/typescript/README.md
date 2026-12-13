@@ -49,11 +49,11 @@ npm install @pixel.js/shotium
 
 </details>
 
-Requires Node.js 18 or newer. The package is native ESM with comprehensive TypeScript declarations:
+Requires Node.js 18 or newer. The ESM and CommonJS entries share the same runtime and include TypeScript declarations. Loading the package leaves the native engine stopped.
 
-- In ESM environments, import directly: `import { screenshot } from '@pixel.js/shotium'`
-- Supported synchronously via `require('@pixel.js/shotium')` in Node.js 20.19 and 22.12 or newer
-- In earlier CommonJS environments, use dynamic import: `const { screenshot } = await import('@pixel.js/shotium')`
+- ESM uses `import { screenshot } from '@pixel.js/shotium'`
+- CommonJS uses `const { screenshot } = require('@pixel.js/shotium')`
+- Dynamic loading uses `const { screenshot } = await import('@pixel.js/shotium')`
 
 Importing the package does not trigger native engine initialisation. No native code runs until the first `screenshot()` call or an explicit `start()`
 
@@ -423,7 +423,7 @@ Region captures expand the layout viewport by default, comparable to Puppeteer's
 
 ## Type definitions
 
-The published `dist/index.d.ts` is generated from `src/types.ts`, which ships in the package. Key interface shapes:
+Both entry points share the declarations in `dist/index.d.cts`. The ESM entry re-exports them through `dist/index.d.ts`. The package includes the original `src/types.ts`.
 
 ```ts
 // ==================== 1. Capture and Viewport Options ====================

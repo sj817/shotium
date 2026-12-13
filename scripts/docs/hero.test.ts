@@ -74,11 +74,26 @@ test('both cards carry the numbers, the multipliers and the source line', () => 
   const f = figures(summary());
   const en = render(f, 'en');
   for (const expected of ['Cold start', '14.5×', 'faster', '56 ms', '813 ms', 'Memory peak', '9.0×', 'less memory', '344 MB', '3.1 GB',
-    'shotium 0.8.0 vs Playwright + Chromium &amp; Puppeteer + Chrome', 'linux-x64']) {
+    'shotium 0.8.0 vs Playwright + Chromium &amp; Puppeteer + Chrome', 'Tested on v0.8.0', 'linux-x64']) {
     assert.ok(en.includes(expected), `English card lacks ${expected}`);
   }
   const zh = render(f, 'zh');
-  for (const expected of ['冷启动延迟', '14.5×', '更快', '56 ms', '813 ms', '内存峰值', '9.0×', '更省', '344 MB', '3.1 GB', 'linux-x64']) {
+  for (const expected of ['冷启动延迟', '14.5×', '更快', '56 ms', '813 ms', '内存峰值', '9.0×', '更省', '344 MB', '3.1 GB', '实测版本 v0.8.0', 'linux-x64']) {
     assert.ok(zh.includes(expected), `Chinese card lacks ${expected}`);
+  }
+});
+
+test('each localized SVG resolves its own artwork and escapes archive metadata', () => {
+  const f = figures(summary({platform: 'test & <local>'}));
+  for (const locale of ['en', 'zh'] as const) {
+    const svg = render(f, locale);
+    const ids = [...svg.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]);
+    const defined = new Set(ids);
+    assert.equal(defined.size, ids.length, 'duplicate SVG id');
+    for (const [, target] of svg.matchAll(/(?:href="|url\()([^")]+)/g)) {
+      assert.ok(target.startsWith('#') && defined.has(target.slice(1)), `unresolved reference ${target}`);
+    }
+    assert.ok(svg.includes('test &amp; &lt;local&gt;'));
+    assert.ok(svg.includes('prefers-reduced-motion: no-preference'));
   }
 });

@@ -30,9 +30,11 @@
 #define THIRD_PARTY_BLINK_RENDERER_CORE_FRAME_LOCAL_FRAME_H_
 
 #include <memory>
+#include <string>
 #include <vector>
 
 #include "base/callback_list.h"
+#include "base/functional/function_ref.h"
 #include "base/gtest_prod_util.h"
 #include "base/memory/raw_ptr.h"
 #include "base/time/default_tick_clock.h"
@@ -114,6 +116,7 @@ class AssociatedInterfaceProvider;
 class Color;
 class CoreProbeSink;
 class Document;
+class DocumentParser;
 class Editor;
 class Element;
 class EventHandler;
@@ -536,8 +539,9 @@ class CORE_EXPORT LocalFrame final
   // a possible BOM and a possible <meta charset>. This overload feeds
   // `encoding` to the decoder as the HTTP header encoding, so the precedence
   // is a browser's: BOM, then header, then <meta>, then detection.
+  // Takes ownership to drop the source as soon as HTML decoding finishes.
   void ForceSynchronousDocumentInstall(const AtomicString& mime_type,
-                                       const SegmentedBuffer& data,
+                                       std::string data,
                                        const KURL& url,
                                        const AtomicString& encoding);
 
@@ -849,6 +853,12 @@ class CORE_EXPORT LocalFrame final
   friend class LocalFrameMojoHandler;
 
   FRIEND_TEST_ALL_PREFIXES(LocalFrameTest, CharacterIndexAtPointWithPinchZoom);
+
+  void InstallSynchronousDocument(
+      const AtomicString& mime_type,
+      const KURL& url,
+      const AtomicString& encoding,
+      base::FunctionRef<void(DocumentParser&)> append);
 
   // Frame protected overrides:
   bool DetachImpl(FrameDetachType) override;

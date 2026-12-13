@@ -160,9 +160,7 @@ SkImageFilter_Base::SkImageFilter_Base(sk_sp<SkImageFilter> const* inputs,
     }
 }
 
-SkImageFilter_Base::~SkImageFilter_Base() {
-    SkImageFilterCache::Get()->purgeByImageFilter(this);
-}
+SkImageFilter_Base::~SkImageFilter_Base() = default;
 
 std::pair<sk_sp<SkImageFilter>, std::optional<SkRect>>
 SkImageFilter_Base::Unflatten(SkReadBuffer& buffer) {
@@ -256,7 +254,7 @@ skif::FilterResult SkImageFilter_Base::filterImage(const skif::Context& context)
     result = this->onFilterImage(context);
 
     if (context.backend()->cache()) {
-        context.backend()->cache()->set(key, this, result);
+        context.backend()->cache()->set(key, result);
     }
 
     return result;
@@ -383,11 +381,4 @@ std::optional<skif::LayerSpace<SkIRect>> SkImageFilter_Base::getChildOutputLayer
 skif::FilterResult SkImageFilter_Base::getChildOutput(int index, const skif::Context& ctx) const {
     const SkImageFilter* input = this->getInput(index);
     return input ? as_IFB(input)->filterImage(ctx) : ctx.source();
-}
-
-void SkImageFilter_Base::PurgeCache() {
-    auto cache = SkImageFilterCache::Get(SkImageFilterCache::CreateIfNecessary::kNo);
-    if (cache) {
-        cache->purge();
-    }
 }

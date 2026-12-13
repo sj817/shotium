@@ -38,6 +38,7 @@
 #include <vector>
 
 #include "base/check_deref.h"
+#include "base/containers/span.h"
 #include "base/debug/crash_logging.h"
 #include "base/debug/dump_without_crashing.h"
 #include "base/metrics/histogram_functions.h"
@@ -97,6 +98,7 @@
 #include "third_party/blink/renderer/core/dom/events/event.h"
 #include "third_party/blink/renderer/core/dom/focus_params.h"
 #include "third_party/blink/renderer/core/dom/ignore_opens_during_unload_count_incrementer.h"
+#include "third_party/blink/renderer/core/dom/scriptable_document_parser.h"
 #include "third_party/blink/renderer/core/editing/editing_utilities.h"
 #include "third_party/blink/renderer/core/editing/editor.h"
 #include "third_party/blink/renderer/core/editing/ephemeral_range.h"
@@ -2230,46 +2232,78 @@ void LocalFrame::ForceSynchronousDocumentInstall(const AtomicString& mime_type,
 void LocalFrame::ForceSynchronousDocumentInstall(const AtomicString& mime_type,
                                                  const SegmentedBuffer& data,
                                                  const KURL& url) {
-  ForceSynchronousDocumentInstall(mime_type, data, url, AtomicString("UTF-8"));
+  InstallSynchronousDocument(
+      mime_type, url, AtomicString("UTF-8"), [&data](DocumentParser& parser) {
+        // Internal documents can consist of many tiny segments. Keep the
+        // existing batching, but pass a single segment straight through.
+        auto it = data.begin();
+        if (it != data.end()) {
+          const auto first = *it;
+          if (++it == data.end()) {
+            parser.AppendBytes(base::as_byte_span(first));
+            return;
+          }
+        }
+        Vector<char> current_chunk;
+        for (const auto& segment : data) {
+          current_chunk.append_range(segment);
+          if (current_chunk.size() > kMaxDocumentChunkSize) {
+            parser.AppendBytes(base::as_byte_span(current_chunk));
+            current_chunk.clear();
+          }
+        }
+        parser.AppendBytes(base::as_byte_span(current_chunk));
+      });
 }
 
 void LocalFrame::ForceSynchronousDocumentInstall(const AtomicString& mime_type,
-                                                 const SegmentedBuffer& data,
+                                                 std::string data,
                                                  const KURL& url,
                                                  const AtomicString& encoding) {
+  InstallSynchronousDocument(
+      mime_type, url, encoding, [&](DocumentParser& parser) {
+        if (mime_type == "text/html") {
+          if (auto* html = parser.AsScriptableDocumentParser()) {
+            html->AppendOwnedHTML(std::move(data));
+            return;
+          }
+        }
+        parser.AppendBytes(base::as_byte_span(data));
+      });
+}
+
+void LocalFrame::InstallSynchronousDocument(
+    const AtomicString& mime_type,
+    const KURL& url,
+    const AtomicString& encoding,
+    base::FunctionRef<void(DocumentParser&)> append) {
   CHECK(GetDocument()->IsInitialEmptyDocument());
   DCHECK(GetPage());
 
-  // Any Document requires Shutdown() before detach, even the initial empty
-  // document.
-  GetDocument()->Shutdown();
-  DomWindow()->ClearForReuse();
-
-  Document* document = DomWindow()->InstallNewDocument(
-      DocumentInit::Create()
-          .WithWindow(DomWindow(), nullptr)
-          .WithTypeFrom(mime_type)
-          .WithURL(url));
+  Document* document = GetDocument();
+  const bool initial_html = mime_type == "text/html" &&
+                            Client()->InitialSynchronousHTMLURL() &&
+                            document->IsHTMLDocument();
+  const bool initial_svg =
+      mime_type == "image/svg+xml" && document->IsSVGDocument();
+  if ((initial_html || initial_svg) && !document->HasChildren() &&
+      document->Url() == url) {
+    document->OverrideIsInitialEmptyDocument();
+  } else {
+    // Other types, different base URLs and nonempty documents are replaced.
+    document->Shutdown();
+    DomWindow()->ClearForReuse();
+    document =
+        DomWindow()->InstallNewDocument(DocumentInit::Create()
+                                            .WithWindow(DomWindow(), nullptr)
+                                            .WithTypeFrom(mime_type)
+                                            .WithURL(url));
+  }
   DCHECK_EQ(document, GetDocument());
   DocumentParser* parser =
       document->OpenForNavigation(kForceSynchronousParsing, mime_type, encoding);
 
-  // Some code creates a very large number of tiny chunks that show up in
-  // |data|, such as InternalPopupMenu. Calling parser->AppendBytes() with
-  // each tiny piece dramatically slows down document loading. By combining
-  // these chunks in a Vector before passing it to parser->AppendBytes() gets
-  // around this problem.
-  Vector<char> current_chunk;
-  for (const auto& segment : data) {
-    current_chunk.append_range(segment);
-    if (current_chunk.size() > kMaxDocumentChunkSize) {
-      parser->AppendBytes(base::as_byte_span(current_chunk));
-      current_chunk.clear();
-    }
-  }
-  parser->AppendBytes(base::as_byte_span(current_chunk));
-  current_chunk.clear();
-
+  append(*parser);
   parser->Finish();
 
   // Upon loading of SVGImages, log PageVisits in UseCounter if we did not

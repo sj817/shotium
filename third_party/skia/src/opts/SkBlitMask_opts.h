@@ -15,6 +15,10 @@
     #include <arm_neon.h>
 #endif
 
+#if SK_CPU_X64_LEVEL >= SK_CPU_X64_LEVEL_AVX2
+    #include <immintrin.h>
+#endif
+
 namespace SK_OPTS_NS {
 
 #if defined(SK_ARM_HAS_NEON)
@@ -413,9 +417,61 @@ namespace SK_OPTS_NS {
     }
 #endif
 
+#if SK_CPU_X64_LEVEL >= SK_CPU_X64_LEVEL_AVX2
+    // Eight pixels in pairs of components. Keep Sk4px's exact approx_scale
+    // rounding for both the premultiplied source and the destination.
+    static void blit_mask_d32_a8_wide(SkPMColor* dst, size_t dstRB,
+                                      const SkAlpha* mask, size_t maskRB,
+                                      SkPMColor color, int w, int h) {
+        const __m256i rb = _mm256_set1_epi32(0x00ff00ff);
+        const __m256i src = _mm256_set1_epi32(color);
+        const __m256i srcRB = _mm256_slli_epi16(src, 8);
+        const __m256i srcGA = _mm256_andnot_si256(rb, src);
+        const __m256i duplicateAlpha = _mm256_setr_epi8(
+            2,-1,2,-1, 6,-1,6,-1, 10,-1,10,-1, 14,-1,14,-1,
+            2,-1,2,-1, 6,-1,6,-1, 10,-1,10,-1, 14,-1,14,-1);
+        const __m256i coverage = _mm256_setr_epi8(
+            0,-1,0,-1, 1,-1,1,-1, 2,-1,2,-1, 3,-1,3,-1,
+            4,-1,4,-1, 5,-1,5,-1, 6,-1,6,-1, 7,-1,7,-1);
+        while (h-- > 0) {
+            for (int i = 0; i < w; i += 8) {
+                const __m128i m = _mm_loadl_epi64((const __m128i*)(mask + i));
+                const __m256i aa = _mm256_shuffle_epi8(_mm256_broadcastsi128_si256(m), coverage);
+                const __m256i scale = _mm256_add_epi16(aa, _mm256_set1_epi16(1));
+                const __m256i leftRB = _mm256_mulhi_epu16(srcRB, scale);
+                const __m256i leftGA = _mm256_mulhi_epu16(srcGA, scale);
+                const __m256i alpha = _mm256_shuffle_epi8(leftGA, duplicateAlpha);
+                const __m256i inv = _mm256_sub_epi16(_mm256_set1_epi16(256), alpha);
+                const __m256i d = _mm256_loadu_si256((const __m256i*)(dst + i));
+                const __m256i rightRB = _mm256_mulhi_epu16(_mm256_slli_epi16(d, 8), inv);
+                const __m256i rightGA = _mm256_mulhi_epu16(_mm256_andnot_si256(rb, d), inv);
+                const __m256i outRB = _mm256_add_epi16(leftRB, rightRB);
+                const __m256i outGA = _mm256_add_epi16(leftGA, rightGA);
+                _mm256_storeu_si256((__m256i*)(dst + i),
+                                    _mm256_or_si256(outRB, _mm256_slli_epi16(outGA, 8)));
+            }
+            dst += dstRB / sizeof(*dst);
+            mask += maskRB;
+        }
+    }
+#endif
+
 /*not static*/ inline void blit_mask_d32_a8(SkPMColor* dst, size_t dstRB,
                                             const SkAlpha* mask, size_t maskRB,
                                             SkColor color, int w, int h) {
+#if SK_CPU_X64_LEVEL >= SK_CPU_X64_LEVEL_AVX2
+    if (w >= 16) {
+        const int n = w & ~7;
+        const SkPMColor s = SkPreMultiplyColor(color);
+        blit_mask_d32_a8_wide(dst, dstRB, mask, maskRB, s, n, h);
+        if (n == w) {
+            return;
+        }
+        mask += n;
+        dst += n;
+        w -= n;
+    }
+#endif
     if (color == SK_ColorBLACK) {
         blit_mask_d32_a8_black(dst, dstRB, mask, maskRB, w, h);
     } else if (SkColorGetA(color) == 0xFF) {

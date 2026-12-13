@@ -19,6 +19,10 @@
 #include "third_party/blink/renderer/platform/platform_export.h"
 #include "third_party/blink/renderer/platform/wtf/threading.h"
 
+namespace base {
+class MemoryMappedFile;
+}  // namespace base
+
 namespace blink {
 
 class DiskDataMetadata;
@@ -53,6 +57,16 @@ class PLATFORM_EXPORT DiskDataAllocator : public mojom::blink::DiskAllocator {
   // Note that this performs a blocking disk write.
   std::unique_ptr<DiskDataMetadata> Write(std::unique_ptr<ReservedChunk> chunk,
                                           base::span<const uint8_t> data);
+
+  // The blocks must stay alive for the entire synchronous write.
+  std::unique_ptr<DiskDataMetadata> WriteBlocks(
+      std::unique_ptr<ReservedChunk> chunk,
+      base::span<const base::span<const uint8_t>> blocks);
+
+  // Only the caller owns the reservation. Release this read-only view and
+  // all readers before returning the chunk to the allocator via Discard().
+  std::unique_ptr<base::MemoryMappedFile> TryMap(
+      const DiskDataMetadata& metadata);
 
   // Reads data. A read failure is fatal.
   // Caller must make sure that this is not called at the same time as

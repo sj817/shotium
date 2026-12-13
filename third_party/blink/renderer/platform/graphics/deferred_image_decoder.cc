@@ -202,7 +202,13 @@ void DeferredImageDecoder::SetDataInternal(scoped_refptr<SharedBuffer> data,
     PrepareLazyDecodedFrames();
   }
 
-  if (frame_generator_) {
+  if (frame_generator_ && !parkable_image_ && all_data_received &&
+      data->size() >= 4096 && data->HasOneRef()) {
+    // Metadata decoding is over. Transfer owned blocks, never the
+    // main-thread SharedBuffer, to the snapshot readers.
+    parkable_image_ =
+        ParkableImage::CreateWithData(std::move(*data).TakeData());
+  } else if (frame_generator_) {
     if (!parkable_image_)
       parkable_image_ = ParkableImage::Create(data->size());
 
