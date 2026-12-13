@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <a href="https://www.npmjs.com/package/@pixel.js/shotium"><img src="https://img.shields.io/npm/v/@pixel.js/shotium.svg?label=npm" alt="npm version"></a> <a href="https://chromium.googlesource.com/chromium/src/+/refs/tags/155.0.8048.0"><img src="https://img.shields.io/badge/chromium%20baseline-155.0.8048.0-4285F4?logo=googlechrome&logoColor=white" alt="Chromium baseline"></a> <a href="https://github.com/sj817/shotium/releases"><img src="https://img.shields.io/badge/platforms-win%20%7C%20mac%20%7C%20linux%20%C2%B7%20x64%20%7C%20arm64-4c8.svg" alt="supported platforms"></a> <a href="https://sj817.github.io/shotium/en/"><img src="https://img.shields.io/badge/benchmark-vs%20Puppeteer%20%26%20Playwright-orange.svg" alt="benchmarks"></a> <a href="LICENSE"><img src="https://img.shields.io/badge/license-BSD--3--Clause-blue.svg" alt="license"></a>
+  <a href="https://www.npmjs.com/package/@pixel.js/shotium"><img src="https://img.shields.io/npm/v/@pixel.js/shotium.svg?label=npm" alt="npm version"></a> <a href="https://github.com/sj817/shotium/releases"><img src="https://img.shields.io/github/v/release/sj817/shotium?include_prereleases&amp;label=GitHub" alt="Latest GitHub release including prereleases"></a> <a href="https://chromium.googlesource.com/chromium/src/+/refs/tags/155.0.8048.0"><img src="https://img.shields.io/badge/chromium%20baseline-155.0.8048.0-4285F4?logo=googlechrome&logoColor=white" alt="Chromium baseline"></a> <a href="https://github.com/sj817/shotium/releases"><img src="https://img.shields.io/badge/platforms-win%20%7C%20mac%20%7C%20linux%20%C2%B7%20x64%20%7C%20arm64-4c8.svg" alt="supported platforms"></a> <a href="https://sj817.github.io/shotium/en/"><img src="https://img.shields.io/badge/benchmark-vs%20Puppeteer%20%26%20Playwright-orange.svg" alt="benchmarks"></a> <a href="LICENSE"><img src="https://img.shields.io/badge/license-BSD--3--Clause-blue.svg" alt="license"></a>
 </p>
 
 <p align="center">
@@ -14,7 +14,7 @@
 
 <p align="center">
   <img src="apps/docs/assets/hero.svg" width="820"
-       alt="shotium against Playwright with Chromium and Puppeteer with Chrome on linux-x64: cold start latency (14.5× faster) and memory peak (9.0× less memory), drawn as two bar cards">
+       alt="On Linux x64, Shotium starts faster than Playwright with Chromium and uses less peak memory than Puppeteer with Chrome over 1,000 screenshots at concurrency 4.">
 </p>
 
 shotium extracts the core rendering pipeline from Chromium: Blink for DOM parsing, CSS styling, layout and painting, Skia for CPU rasterisation and image encoding, and `//net` for resource fetching and HTTP caching. It strips out all unnecessary browser shell components: V8, the `//content` layer, multi-process architecture, compositor, GPU process, and DevTools
@@ -25,8 +25,8 @@ The engine runs directly within the host process, rendering documents on a dedic
 
 ### Key Highlights
 
-- **Ultra-Fast & Low Latency**: Warm captures in ~13 ms (15× faster than Puppeteer), cold start in ~56 ms (14.5× faster than Playwright)—no browser launch or CDP handshake overhead
-- **Ultra-Low Memory Footprint**: Peak RSS under 344 MB under 1,000-shot soak tests (9.0× lower memory than Chrome's 3.1 GB)
+- **Low latency** — The [Linux x64 benchmark](#benchmarks) measured a median cold start of 70 ms and a warm capture of 8.24 ms.
+- **Low memory use** — Across 1,000 shots at concurrency 4, peak RSS was 273 MB for Shotium and 3.1 GB for Puppeteer with Chrome.
 - **Zero CDP Overhead**: Operates without V8, multi-process IPC, or JSON-RPC serialization, directly driving Blink via in-process Node-API and C ABI bindings
 - **Focused Downloads**: CLI, C ABI and language examples ship separately; download only the delivery and platform you need. New archive sizes come from the actual Release assets
 - **Production-Ready Resilience**: Built-in streaming tile rasterisation (`screenshotTiles`), daemon process pool for short-lived workflows (`daemon`), and explicit GC memory reclaim
@@ -345,17 +345,17 @@ flowchart TB
 
 ## Benchmarks
 
-Linux x64 results from the [v0.7.4 CI archive](apps/docs/benchmarks/v0.7.4/20260911T182956Z-gh34628753598-a1/report.md). Cold start and warm capture report p50; throughput uses the parallel scenario at concurrency 1. All timing cells below passed the archive's quality checks. The cold start, throughput and memory peak figures each come from measured benchmark runs; the archive retains the raw samples and results from all six platforms.
+The cards and table use the most recent successful [Linux x64 benchmark archive for v0.12.4](apps/docs/benchmarks/v0.12.4/20261015T175705Z-gh38774644802-a1/report.md). Newer releases may perform differently. Each metric shown passed its individual quality check. Timings are medians, throughput is measured at concurrency 1, and peak RSS covers 1,000 shots at concurrency 4.
 
-| Engine Solution | Cold Start (p50) | Warm Snapshot (p50) | Throughput (c=1) | Download Size (Compressed) | Installed Size (Unpacked) |
-|:---|---:|---:|---:|---:|---:|
-| **Shotium** | **61 ms** | **13.6 ms** | **27.6 / sec** | **~11 MB** | **~32 MB** |
-| Puppeteer (headless-shell) | 615 ms (10.1×) | 133.3 ms (9.8×) | 6.0 / sec | ~130 MB | ~380 MB |
-| Playwright (headless-shell) | 780 ms (12.8×) | 150.2 ms (11.0×) | 6.7 / sec | ~130 MB | ~390 MB |
-| Puppeteer (Chrome full browser) | 880 ms (14.4×) | 190.1 ms (14.0×) | 4.9 / sec | ~170 MB | ~450 MB |
-| Playwright (Chrome full browser) | 968 ms (15.9×) | 176.7 ms (13.0×) | 5.5 / sec | ~170 MB | ~480 MB |
+| Engine | Cold start P50 | Warm capture P50 | Shots/s | Peak RSS |
+|:---|---:|---:|---:|---:|
+| **Shotium** | **70 ms** | **8.24 ms** | **34.02** | **273 MB** |
+| Puppeteer (headless-shell) | 648 ms | 133.11 ms | 6.67 | 1.1 GB |
+| Playwright (headless-shell) | 791 ms | 148.74 ms | 6.65 | 1.3 GB |
+| Puppeteer (Chrome) | 899 ms | 197.61 ms | 5.14 | 3.1 GB |
+| Playwright (Chrome) | 984 ms | 179.86 ms | 5.74 | 1.8 GB |
 
-> Note: Shotium sizes measured on the smallest platform builds (macOS arm64 / Linux arm64), ~32 MB for a single executable/shared library; comparative browser figures include full Chromium binaries and multimedia dependencies
+Download sizes vary by platform and package. See the assets on [GitHub Releases](https://github.com/sj817/shotium/releases).
 
 - **[Interactive Benchmark Explorer (VitePress)](https://sj817.github.io/shotium/en/)**: Explore per-platform scores, cold-start latency, concurrency throughput, and memory consumption
 - **[Immutable Benchmark Archive](apps/docs/benchmarks/README.md)**: Contains complete raw samples; latest findings are summarized in [`LATEST.md`](apps/docs/benchmarks/LATEST.md)

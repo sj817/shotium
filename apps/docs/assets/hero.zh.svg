@@ -1,157 +1,255 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="820" height="190" viewBox="0 0 820 190" role="img" aria-labelledby="title">
-<title id="title">shotium benchmark comparison</title>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="820" height="258" viewBox="0 0 820 258" role="img" aria-labelledby="title" aria-describedby="desc" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, 'PingFang SC', 'Microsoft YaHei', sans-serif">
+<title id="title">shotium 0.12.4 vs Playwright + Chromium &amp; Puppeteer + Chrome</title>
+<desc id="desc">冷启动延迟 P50（14.1×）为 Shotium 70 ms / Playwright 984 ms。内存峰值（11.5×）为 Shotium 273 MB / Chrome 3.1 GB。条形较短表示启动更快或更省内存。</desc>
+<style>
+  .caption { fill: #5c6a80; }
+  @media (prefers-color-scheme: dark) {
+    .caption { fill: #97a6bb; }
+  }
+  @media (max-width: 600px) {
+    .title { font-size: 19px; letter-spacing: .7px; }
+    .row text { font-size: 22px; transform: translateY(2.5px); }
+    .meter { transform: translateX(91px) scaleX(.57); }
+    .caption { font-size: 18px; }
+    .runner { display: none; }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .chevron { animation: dash 4.4s ease-in-out infinite; }
+    .middle { animation-delay: .15s; }
+    .front { animation-delay: .3s; }
+    .trails { animation: rush 4.4s ease-in-out infinite; }
+    .upper { animation: lift 4.4s ease-in-out infinite; }
+    .middle-plate { animation: float 4.4s ease-in-out infinite; }
+    @keyframes dash {
+      15% { transform: translateX(-3px); }
+      29% { transform: translateX(5px); }
+      52%, 100% { transform: translateX(0); }
+    }
+    @keyframes rush {
+      28% { transform: translateX(-16px); opacity: .45; }
+      52%, 100% { transform: translateX(0); }
+    }
+    @keyframes lift { 50% { transform: translateY(-6px); } }
+    @keyframes float { 50% { transform: translateY(-3px); } }
+  }
+</style>
 <defs>
-  <!-- Card background: elevated rich slate-navy, no pitch-black falloff -->
-  <linearGradient id="cardBg" x1="0" y1="0" x2="0" y2="1">
-    <stop offset="0%" stop-color="#1c1f2b"/>
-    <stop offset="55%" stop-color="#161924"/>
-    <stop offset="100%" stop-color="#131520"/>
-  </linearGradient>
-
-  <!-- Card borders with clear top-to-bottom definition -->
-  <linearGradient id="cardBorderCyan" x1="0" y1="0" x2="0" y2="1">
-    <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.6"/>
-    <stop offset="35%" stop-color="#353b50" stop-opacity="0.95"/>
-    <stop offset="100%" stop-color="#272c3d" stop-opacity="0.8"/>
-  </linearGradient>
-
-  <linearGradient id="cardBorderIndigo" x1="0" y1="0" x2="0" y2="1">
-    <stop offset="0%" stop-color="#818cf8" stop-opacity="0.6"/>
-    <stop offset="35%" stop-color="#353b50" stop-opacity="0.95"/>
-    <stop offset="100%" stop-color="#272c3d" stop-opacity="0.8"/>
-  </linearGradient>
-
-  <!-- Specular top highlight line -->
-  <linearGradient id="specularGlow" x1="0" y1="0" x2="1" y2="0">
-    <stop offset="0%" stop-color="#ffffff" stop-opacity="0"/>
-    <stop offset="30%" stop-color="#ffffff" stop-opacity="0.28"/>
-    <stop offset="70%" stop-color="#ffffff" stop-opacity="0.28"/>
-    <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
-  </linearGradient>
-
-  <!-- Key light (top-right) -->
-  <radialGradient id="keyCyan" cx="85%" cy="12%" r="65%">
-    <stop offset="0%" stop-color="#0ea5e9" stop-opacity="0.20"/>
-    <stop offset="100%" stop-color="#0ea5e9" stop-opacity="0"/>
+  <radialGradient id="flare">
+    <stop stop-color="#fff" stop-opacity=".85"/>
+    <stop offset=".18" stop-color="#e7faff" stop-opacity=".3"/>
+    <stop offset="1" stop-color="#fff" stop-opacity="0"/>
   </radialGradient>
+  <g id="glint" fill="#fff">
+    <circle r="15" fill="url(#flare)"/>
+    <path d="M-14 0Q-.5 -.5 0 -9Q.5 -.5 14 0Q.5 .5 0 9Q-.5 .5 -14 0"/>
+  </g>
 
-  <radialGradient id="keyIndigo" cx="85%" cy="12%" r="65%">
-    <stop offset="0%" stop-color="#6366f1" stop-opacity="0.20"/>
-    <stop offset="100%" stop-color="#6366f1" stop-opacity="0"/>
-  </radialGradient>
-
-  <!-- Fill light (bottom-left) to illuminate the bottom and left areas -->
-  <radialGradient id="fillCyan" cx="12%" cy="88%" r="60%">
-    <stop offset="0%" stop-color="#0284c7" stop-opacity="0.14"/>
-    <stop offset="100%" stop-color="#0284c7" stop-opacity="0"/>
-  </radialGradient>
-
-  <radialGradient id="fillIndigo" cx="12%" cy="88%" r="60%">
-    <stop offset="0%" stop-color="#4f46e5" stop-opacity="0.14"/>
-    <stop offset="100%" stop-color="#4f46e5" stop-opacity="0"/>
-  </radialGradient>
-
-  <!-- Metric text gradients -->
-  <linearGradient id="metricCyan" x1="0%" y1="0%" x2="100%" y2="0%">
-    <stop offset="0%" stop-color="#38bdf8"/>
-    <stop offset="100%" stop-color="#60a5fa"/>
+  <linearGradient id="trail">
+    <stop stop-color="#00d6ff" stop-opacity="0"/>
+    <stop offset="1" stop-color="#82ffeb"/>
   </linearGradient>
-
-  <linearGradient id="metricIndigo" x1="0%" y1="0%" x2="100%" y2="0%">
-    <stop offset="0%" stop-color="#a78bfa"/>
-    <stop offset="100%" stop-color="#c084fc"/>
+  <linearGradient id="wing" x1="0" y1="1" x2=".8" y2="0">
+    <stop stop-color="#0983ce"/>
+    <stop offset=".42" stop-color="#05c6eb"/>
+    <stop offset=".75" stop-color="#5fffea"/>
+    <stop offset="1" stop-color="#ddfff4"/>
   </linearGradient>
-
-  <!-- Bar gradients -->
-  <linearGradient id="barCyan" x1="0%" y1="0%" x2="100%" y2="0%">
-    <stop offset="0%" stop-color="#38bdf8"/>
-    <stop offset="100%" stop-color="#60a5fa"/>
+  <linearGradient id="fold" x1="0" y1=".8" x2="1" y2=".18">
+    <stop stop-color="#37fff3"/>
+    <stop offset=".42" stop-color="#11cbc7"/>
+    <stop offset=".8" stop-color="#04919e"/>
+    <stop offset="1" stop-color="#51ffda"/>
   </linearGradient>
-
-  <linearGradient id="barIndigo" x1="0%" y1="0%" x2="100%" y2="0%">
-    <stop offset="0%" stop-color="#818cf8"/>
-    <stop offset="100%" stop-color="#c084fc"/>
+  <linearGradient id="rim">
+    <stop stop-color="#00729d"/>
+    <stop offset=".45" stop-color="#036fa8"/>
+    <stop offset=".52" stop-color="#3bffcb"/>
+    <stop offset=".57" stop-color="#0cb9ba"/>
+    <stop offset="1" stop-color="#9dffeb"/>
   </linearGradient>
+  <g id="chevron" stroke-linejoin="round" stroke-width=".8">
+    <path d="M-28 -36L2 0 -28 36 -34 42 -4 6 -34 -30Z" fill="#04799e" stroke="#0391ba"/>
+    <path d="M-28 36H-5Q-1 36 1 34L31 2 26 10 -4 40Q-6 42 -10 42H-34Z" fill="url(#rim)" stroke="#63fffa"/>
+    <path d="M-28 -36H-5Q-1 -36 1 -34L31 -2Q33 0 31 2L1 34Q-1 36 -5 36H-28L2 0Z" fill="url(#wing)" stroke="#abfffa"/>
+    <path d="M2 0H32L1 34Q-1 36 -5 36H-28Z" fill="url(#fold)"/>
+    <path d="M-28 -36H-5Q-1 -36 1 -34L31 -2M2 0L-28 36H-5" fill="none" stroke="#eaffff" stroke-width="1.2"/>
+    <path d="M-13 -34H-4L28 -1H23Z" fill="#fff" opacity=".2"/>
+    <path d="M-23 34L4 2H9L-20 34Z" fill="#fff" opacity=".24"/>
+  </g>
+  <g id="velocity" transform="translate(312 65) scale(.92) rotate(-13) skewX(-9)">
+    <g class="trails" stroke="url(#trail)" stroke-linecap="round">
+      <path d="M-135 -29H-50M-92 -19H2M-141 -6H-38M-111 8H-25M-81 29H-6M-83 37H-27" opacity=".4"/>
+      <path d="M-107 -27H-42M-112 -4H-52M-74 14H-33M-76 29H-51" stroke-width="2.5" opacity=".55"/>
+      <path d="M-92 -9H-69M-94 12H-64M-91 34H-80M-79 -43H-60M-7 -43H12"/>
+    </g>
+    <use class="chevron" xlink:href="#chevron" x="-37" opacity=".42"/>
+    <g class="chevron middle">
+      <use xlink:href="#chevron" opacity=".7"/>
+      <use xlink:href="#glint" transform="translate(-28 36) scale(.5)"/>
+    </g>
+    <g class="chevron front">
+      <use xlink:href="#chevron" x="37"/>
+      <use xlink:href="#glint" transform="translate(29 -36) scale(.74)"/>
+    </g>
+  </g>
 
-  <linearGradient id="lensGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-    <stop offset="0%" stop-color="#38bdf8"/>
-    <stop offset="100%" stop-color="#2563eb"/>
+  <linearGradient id="glass" x1=".15" y1=".9" x2=".9" y2=".05">
+    <stop stop-color="#4f33e3"/>
+    <stop offset=".45" stop-color="#9772ff"/>
+    <stop offset=".78" stop-color="#d7adff"/>
+    <stop offset="1" stop-color="#f2dcff"/>
   </linearGradient>
+  <linearGradient id="edge">
+    <stop stop-color="#d3bbff"/>
+    <stop offset=".07" stop-color="#8868ff"/>
+    <stop offset=".43" stop-color="#331890"/>
+    <stop offset=".5" stop-color="#b990ff"/>
+    <stop offset=".56" stop-color="#803af9"/>
+    <stop offset=".96" stop-color="#c076ff"/>
+    <stop offset="1" stop-color="#f9cdff"/>
+  </linearGradient>
+  <g id="slab" stroke-linejoin="round">
+    <path d="M-62 0V8Q-62 11 -57 13L-7 38Q0 41.5 7 38L57 13Q62 11 62 8V0Z" fill="url(#edge)" stroke="#be95ff"/>
+    <path d="M-57 -5L-7 -30Q0 -33.5 7 -30L57 -5Q67 0 57 5L7 30Q0 33.5 -7 30L-57 5Q-67 0 -57 -5Z" fill="url(#glass)" stroke="#f1deff" stroke-width="1.3"/>
+    <path d="M-57 5L-7 30Q0 33.5 7 30L57 5M-50 13L-25 25.5" fill="none" stroke="#fff" stroke-opacity=".8"/>
+    <path d="M-42 -12L-25 -21 23 22 9 29Z" fill="#fff" opacity=".16"/>
+    <path d="M-21 -23L-18 -24.5 29 19 26 20.5Z" fill="#fff" opacity=".1"/>
+    <path d="M7 35L56 10M-8 35L-54 12" fill="none" stroke="#eba7ff" stroke-opacity=".65"/>
+  </g>
+  <g id="layers" transform="translate(313 66) scale(.93)">
+    <g fill="none" stroke="#b481ff" stroke-width=".8">
+      <path d="M-100 -31L-36 1M-96 29L-38 0M-60 53L50 -2 110 28M47 -5L101 -32M-36 -53L72 1M41 53L-55 5" opacity=".32"/>
+      <path d="M-103 16L-38 -16M88 48L45 26M42 -19L108 -52M-66 -44L-33 -28" opacity=".55" stroke-dasharray="3 5"/>
+    </g>
+    <use xlink:href="#slab" y="22" opacity=".5"/>
+    <g class="middle-plate">
+      <use xlink:href="#slab" opacity=".79"/>
+      <use xlink:href="#glint" transform="translate(-42 17) scale(.57)"/>
+    </g>
+    <g class="upper">
+      <use xlink:href="#slab" y="-22"/>
+      <g transform="translate(0 -22) scale(1 .5) rotate(45)" fill="none" stroke="#fff" stroke-width="2.4">
+        <rect x="-17" y="-17" width="34" height="34" rx="4"/>
+        <rect x="-9" y="-9" width="18" height="18" rx="2.5" fill="#fff" stroke="none" opacity=".88"/>
+        <path id="pins" d="M-10 -18V-25 M0 -18V-25 M10 -18V-25 M-10 18V25 M0 18V25 M10 18V25" stroke-linecap="round"/>
+        <use xlink:href="#pins" transform="rotate(90)"/>
+      </g>
+      <use xlink:href="#glint" transform="translate(43 -34) scale(.78)"/>
+    </g>
+  </g>
 </defs>
-
-<!-- LEFT CARD: COLD START -->
+<defs>
+  <clipPath id="panel"><rect width="402" height="226" rx="20"/></clipPath>
+  <pattern id="dots" width="14" height="14" patternUnits="userSpaceOnUse">
+    <circle cx="4" cy="5" r=".75" fill="#b6d4f3" opacity=".18"/>
+  </pattern>
+  <pattern id="ticks" width="5" height="8" patternTransform="skewX(-25)" patternUnits="userSpaceOnUse">
+    <rect width="1.6" height="8" fill="#080c10" opacity=".52"/>
+  </pattern>
+</defs>
 <g transform="translate(0 0)">
-  <!-- Subtle elevation shadow -->
-  <rect x="0.5" y="2" width="395" height="149" rx="14" fill="#000000" opacity="0.18"/>
-  <!-- Card base -->
-  <rect x="0.5" y="0.5" width="395" height="149" rx="14" fill="url(#cardBg)" stroke="url(#cardBorderCyan)"/>
-  <!-- Key light (top-right) -->
-  <rect x="0.5" y="0.5" width="395" height="149" rx="14" fill="url(#keyCyan)"/>
-  <!-- Fill light (bottom-left) -->
-  <rect x="0.5" y="0.5" width="395" height="149" rx="14" fill="url(#fillCyan)"/>
-  <!-- Specular top edge -->
-  <path d="M 20 1 L 375 1" stroke="url(#specularGlow)" stroke-width="1"/>
-
-  <!-- Title & Metric -->
-  <text x="24" y="47" font-family="-apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'PingFang SC', 'Microsoft YaHei', sans-serif">
-    <tspan font-size="18" font-weight="700" fill="#ffffff">冷启动延迟</tspan>
-    <tspan font-size="16" font-weight="400" fill="#64748b"> · </tspan>
-    <tspan font-size="28" font-weight="800" fill="url(#metricCyan)">13.8×</tspan>
-    <tspan font-size="14" font-weight="500" fill="#94a3b8"> 更快</tspan>
-  </text>
-
-  <!-- Row 1: Shotium -->
-  <circle cx="34" cy="88" r="9.5" fill="url(#lensGrad)"/><circle cx="34" cy="88" r="5.2" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-opacity="0.95"/><circle cx="34" cy="88" r="1.8" fill="#ffffff"/>
-  <text x="50" y="92" font-family="-apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="600" fill="#f1f5f9">Shotium</text>
-  <rect x="124" y="83" width="175" height="10" rx="5" fill="#1e222e" stroke="#2d3345" stroke-width="0.75"/>
-  <rect x="124" y="83" width="13" height="10" rx="5" fill="url(#barCyan)"/>
-  <text x="371" y="92" text-anchor="end" font-family="-apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="13" font-weight="700" fill="#38bdf8">57 ms</text>
-
-  <!-- Row 2: Playwright -->
-  <path d="M 34 118 L 25.77 113.25 A 9.5 9.5 0 0 1 42.23 113.25 Z" fill="#db4437"/><path d="M 34 118 L 42.23 113.25 A 9.5 9.5 0 0 1 34.00 127.50 Z" fill="#0f9d58"/><path d="M 34 118 L 34.00 127.50 A 9.5 9.5 0 0 1 25.77 113.25 Z" fill="#f4b400"/><circle cx="34" cy="118" r="4.3" fill="#ffffff"/><circle cx="34" cy="118" r="3.2" fill="#4285f4"/>
-  <text x="50" y="122" font-family="-apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="500" fill="#a4adc0">Playwright</text>
-  <rect x="124" y="113" width="175" height="10" rx="5" fill="#1e222e" stroke="#2d3345" stroke-width="0.75"/>
-  <rect x="124" y="113" width="175" height="10" rx="5" fill="#44485a"/>
-  <text x="371" y="122" text-anchor="end" font-family="-apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="13" font-weight="500" fill="#a4adc0">788 ms</text>
-</g>
-
-<!-- RIGHT CARD: MEMORY PEAK -->
-<g transform="translate(425 0)">
-  <!-- Subtle elevation shadow -->
-  <rect x="0.5" y="2" width="395" height="149" rx="14" fill="#000000" opacity="0.18"/>
-  <!-- Card base -->
-  <rect x="0.5" y="0.5" width="395" height="149" rx="14" fill="url(#cardBg)" stroke="url(#cardBorderIndigo)"/>
-  <!-- Key light (top-right) -->
-  <rect x="0.5" y="0.5" width="395" height="149" rx="14" fill="url(#keyIndigo)"/>
-  <!-- Fill light (bottom-left) -->
-  <rect x="0.5" y="0.5" width="395" height="149" rx="14" fill="url(#fillIndigo)"/>
-  <!-- Specular top edge -->
-  <path d="M 20 1 L 375 1" stroke="url(#specularGlow)" stroke-width="1"/>
-
-  <!-- Title & Metric -->
-  <text x="24" y="47" font-family="-apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'PingFang SC', 'Microsoft YaHei', sans-serif">
-    <tspan font-size="18" font-weight="700" fill="#ffffff">内存峰值</tspan>
-    <tspan font-size="16" font-weight="400" fill="#64748b"> · </tspan>
-    <tspan font-size="28" font-weight="800" fill="url(#metricIndigo)">11.2×</tspan>
-    <tspan font-size="14" font-weight="500" fill="#94a3b8"> 更省</tspan>
-  </text>
-
-  <!-- Row 1: Shotium -->
-  <circle cx="34" cy="88" r="9.5" fill="url(#lensGrad)"/><circle cx="34" cy="88" r="5.2" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-opacity="0.95"/><circle cx="34" cy="88" r="1.8" fill="#ffffff"/>
-  <text x="50" y="92" font-family="-apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="600" fill="#f1f5f9">Shotium</text>
-  <rect x="124" y="83" width="175" height="10" rx="5" fill="#1e222e" stroke="#2d3345" stroke-width="0.75"/>
-  <rect x="124" y="83" width="16" height="10" rx="5" fill="url(#barIndigo)"/>
-  <text x="371" y="92" text-anchor="end" font-family="-apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="13" font-weight="700" fill="#c084fc">288 MB</text>
-
-  <!-- Row 2: Chrome -->
-  <path d="M 34 118 L 25.77 113.25 A 9.5 9.5 0 0 1 42.23 113.25 Z" fill="#db4437"/><path d="M 34 118 L 42.23 113.25 A 9.5 9.5 0 0 1 34.00 127.50 Z" fill="#0f9d58"/><path d="M 34 118 L 34.00 127.50 A 9.5 9.5 0 0 1 25.77 113.25 Z" fill="#f4b400"/><circle cx="34" cy="118" r="4.3" fill="#ffffff"/><circle cx="34" cy="118" r="3.2" fill="#4285f4"/>
-  <text x="50" y="122" font-family="-apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="500" fill="#a4adc0">Chrome</text>
-  <rect x="124" y="113" width="175" height="10" rx="5" fill="#1e222e" stroke="#2d3345" stroke-width="0.75"/>
-  <rect x="124" y="113" width="175" height="10" rx="5" fill="#44485a"/>
-  <text x="371" y="122" text-anchor="end" font-family="-apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="13" font-weight="500" fill="#a4adc0">3.2 GB</text>
-</g>
-
-<!-- FOOTERS -->
-<text x="410" y="167" text-anchor="middle" font-family="-apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11" fill="#717a8c">GitHub Actions linux-x64 · 冷启动 p50 对比 Playwright Chromium；高压 1000 张连续测试对比 Chrome 进程树内存峰值</text>
-<text x="410" y="182" text-anchor="middle" font-family="-apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="11" fill="#717a8c">shotium 0.12.0 vs Playwright + Chromium &amp; Puppeteer + Chrome · 全部引擎与平台的数据见下方基准一节</text>
+    <defs>
+      <radialGradient id="velocity-glow" cx=".77" cy=".26" r=".53">
+        <stop stop-color="#00899a" stop-opacity=".61"/>
+        <stop offset=".5" stop-color="#00899a" stop-opacity=".19"/>
+        <stop offset="1" stop-color="#00899a" stop-opacity="0"/>
+      </radialGradient>
+      <linearGradient id="velocity-number" x1="0" y1="0" x2="1" y2=".4">
+        <stop stop-color="#fff"/>
+        <stop offset="1" stop-color="#57f6da"/>
+      </linearGradient>
+      <linearGradient id="velocity-border" x1=".1" y1="1" x2=".9" y2="0">
+        <stop stop-color="#263044"/>
+        <stop offset=".68" stop-color="#303952"/>
+        <stop offset="1" stop-color="#57f6da" stop-opacity=".67"/>
+      </linearGradient>
+    </defs>
+    <g clip-path="url(#panel)">
+      <rect width="402" height="226" fill="#0b101c"/>
+      <rect width="402" height="226" fill="url(#velocity-glow)"/>
+      <rect x="209" width="193" height="127" fill="url(#dots)"/>
+      <use xlink:href="#velocity"/>
+      <path d="M24 39L29 26H33L28 39Z M32 39L37 26H41L36 39Z" fill="#57f6da"/>
+      <text class="title" x="50" y="39" font-size="17" font-weight="700" letter-spacing="1.3" fill="#f4f6ff">冷启动速度</text>
+      <text x="22" y="108" font-size="60" font-weight="700" letter-spacing="-2.6" textLength="145" lengthAdjust="spacingAndGlyphs" fill="url(#velocity-number)">14.1×</text>
+      <g transform="translate(194 88) scale(1 -1)" stroke="#57f6da" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+        <circle r="15.5" fill="#57f6da" fill-opacity=".1" stroke-width="1" stroke-opacity=".33"/>
+        <path d="M-5.5 -5.5L5.5 5.5M-5 5.5H5.5V-5"/>
+      </g>
+      <path d="M24 133.5H378" stroke="#fff" stroke-opacity=".13"/>
+      <g class="row" transform="translate(24 163)">
+      <circle cx="5" r="4.25" fill="#57f6da" stroke="#57f6da" stroke-width="1.5"/>
+      <text x="19" y="5" font-size="15.5" font-weight="600" fill="#f9fbff">Shotium</text>
+      <g class="meter">
+        <rect x="111" y="-4" width="164" height="8" rx="4" fill="#202939"/>
+        <rect x="111" y="-4" width="11.67" height="8" rx="4" fill="#57f6da"/>
+      </g>
+      <text x="354" y="5" text-anchor="end" font-size="16" font-weight="700" fill="#57f6da">70 ms</text>
+    </g>
+      <g class="row" transform="translate(24 196)">
+      <circle cx="5" r="4.25" fill="none" stroke="#8996ae" stroke-width="1.5"/>
+      <text x="19" y="5" font-size="15.5" font-weight="500" fill="#b5bfd1">Playwright</text>
+      <g class="meter">
+        <rect x="111" y="-4" width="164" height="8" rx="4" fill="#202939"/>
+        <rect x="111" y="-4" width="164.00" height="8" rx="4" fill="#66728e"/>
+        <rect x="111" y="-4" width="164.00" height="8" rx="4" fill="url(#ticks)"/>
+      </g>
+      <text x="354" y="5" text-anchor="end" font-size="16" font-weight="500" fill="#c5cedd">984 ms</text>
+    </g>
+    </g>
+    <rect x=".5" y=".5" width="401" height="225" rx="20" fill="none" stroke="url(#velocity-border)"/>
+  </g>
+<g transform="translate(418 0)">
+    <defs>
+      <radialGradient id="layers-glow" cx=".77" cy=".26" r=".53">
+        <stop stop-color="#7735d9" stop-opacity=".61"/>
+        <stop offset=".5" stop-color="#7735d9" stop-opacity=".19"/>
+        <stop offset="1" stop-color="#7735d9" stop-opacity="0"/>
+      </radialGradient>
+      <linearGradient id="layers-number" x1="0" y1="0" x2="1" y2=".4">
+        <stop stop-color="#fff"/>
+        <stop offset="1" stop-color="#cfabff"/>
+      </linearGradient>
+      <linearGradient id="layers-border" x1=".1" y1="1" x2=".9" y2="0">
+        <stop stop-color="#263044"/>
+        <stop offset=".68" stop-color="#303952"/>
+        <stop offset="1" stop-color="#cfabff" stop-opacity=".67"/>
+      </linearGradient>
+    </defs>
+    <g clip-path="url(#panel)">
+      <rect width="402" height="226" fill="#0b101c"/>
+      <rect width="402" height="226" fill="url(#layers-glow)"/>
+      <rect x="209" width="193" height="127" fill="url(#dots)"/>
+      <use xlink:href="#layers"/>
+      <path d="M24 39L29 26H33L28 39Z M32 39L37 26H41L36 39Z" fill="#cfabff"/>
+      <text class="title" x="50" y="39" font-size="17" font-weight="700" letter-spacing="1.3" fill="#f4f6ff">内存峰值</text>
+      <text x="22" y="108" font-size="60" font-weight="700" letter-spacing="-2.6" textLength="145" lengthAdjust="spacingAndGlyphs" fill="url(#layers-number)">11.5×</text>
+      <g transform="translate(194 88) scale(1 1)" stroke="#cfabff" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+        <circle r="15.5" fill="#cfabff" fill-opacity=".1" stroke-width="1" stroke-opacity=".33"/>
+        <path d="M-5.5 -5.5L5.5 5.5M-5 5.5H5.5V-5"/>
+      </g>
+      <path d="M24 133.5H378" stroke="#fff" stroke-opacity=".13"/>
+      <g class="row" transform="translate(24 163)">
+      <circle cx="5" r="4.25" fill="#cfabff" stroke="#cfabff" stroke-width="1.5"/>
+      <text x="19" y="5" font-size="15.5" font-weight="600" fill="#f9fbff">Shotium</text>
+      <g class="meter">
+        <rect x="111" y="-4" width="164" height="8" rx="4" fill="#202939"/>
+        <rect x="111" y="-4" width="14.31" height="8" rx="4" fill="#cfabff"/>
+      </g>
+      <text x="354" y="5" text-anchor="end" font-size="16" font-weight="700" fill="#cfabff">273 MB</text>
+    </g>
+      <g class="row" transform="translate(24 196)">
+      <circle cx="5" r="4.25" fill="none" stroke="#8996ae" stroke-width="1.5"/>
+      <text x="19" y="5" font-size="15.5" font-weight="500" fill="#b5bfd1">Chrome</text>
+      <g class="meter">
+        <rect x="111" y="-4" width="164" height="8" rx="4" fill="#202939"/>
+        <rect x="111" y="-4" width="164.00" height="8" rx="4" fill="#66728e"/>
+        <rect x="111" y="-4" width="164.00" height="8" rx="4" fill="url(#ticks)"/>
+      </g>
+      <text x="354" y="5" text-anchor="end" font-size="16" font-weight="500" fill="#c5cedd">3.1 GB</text>
+    </g>
+    </g>
+    <rect x=".5" y=".5" width="401" height="225" rx="20" fill="none" stroke="url(#layers-border)"/>
+  </g>
+<text class="caption" x="410" y="249" text-anchor="middle" font-size="12.5">实测版本 v0.12.4　·　<tspan class="runner">GitHub Actions　·　</tspan>linux-x64　·　冷启动 P50　·　并发 4，连续截图 1,000 张</text>
 </svg>

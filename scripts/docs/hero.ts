@@ -139,209 +139,259 @@ export function figures(summary: PlatformSummary): Figures {
   };
 }
 
-const FONT = "-apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'PingFang SC', 'Microsoft YaHei', sans-serif";
-
-function shotiumIcon(cx: number, cy: number): string {
-  return `<circle cx="${cx}" cy="${cy}" r="9.5" fill="url(#lensGrad)"/>` +
-    `<circle cx="${cx}" cy="${cy}" r="5.2" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-opacity="0.95"/>` +
-    `<circle cx="${cx}" cy="${cy}" r="1.8" fill="#ffffff"/>`;
-}
-
-function chromeIcon(cx: number, cy: number): string {
-  const r = 9.5;
-  const point = (degrees: number): string => {
-    const a = (degrees * Math.PI) / 180;
-    return `${(cx + r * Math.cos(a)).toFixed(2)} ${(cy + r * Math.sin(a)).toFixed(2)}`;
-  };
-  const sector = (from: number, to: number, fill: string): string =>
-    `<path d="M ${cx} ${cy} L ${point(from)} A ${r} ${r} 0 0 1 ${point(to)} Z" fill="${fill}"/>`;
-  return sector(210, 330, '#db4437') + sector(330, 90, '#0f9d58') + sector(90, 210, '#f4b400') +
-    `<circle cx="${cx}" cy="${cy}" r="4.3" fill="#ffffff"/>` +
-    `<circle cx="${cx}" cy="${cy}" r="3.2" fill="#4285f4"/>`;
-}
+const FONT = "-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, 'PingFang SC', 'Microsoft YaHei', sans-serif";
 
 function escape(text: string): string {
   return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
+// Keep the artwork self-contained for GitHub and offline viewers. Each
+// moving group uses local coordinates so only the illustration moves.
+const ARTWORK = `<defs>
+  <radialGradient id="flare">
+    <stop stop-color="#fff" stop-opacity=".85"/>
+    <stop offset=".18" stop-color="#e7faff" stop-opacity=".3"/>
+    <stop offset="1" stop-color="#fff" stop-opacity="0"/>
+  </radialGradient>
+  <g id="glint" fill="#fff">
+    <circle r="15" fill="url(#flare)"/>
+    <path d="M-14 0Q-.5 -.5 0 -9Q.5 -.5 14 0Q.5 .5 0 9Q-.5 .5 -14 0"/>
+  </g>
+
+  <linearGradient id="trail">
+    <stop stop-color="#00d6ff" stop-opacity="0"/>
+    <stop offset="1" stop-color="#82ffeb"/>
+  </linearGradient>
+  <linearGradient id="wing" x1="0" y1="1" x2=".8" y2="0">
+    <stop stop-color="#0983ce"/>
+    <stop offset=".42" stop-color="#05c6eb"/>
+    <stop offset=".75" stop-color="#5fffea"/>
+    <stop offset="1" stop-color="#ddfff4"/>
+  </linearGradient>
+  <linearGradient id="fold" x1="0" y1=".8" x2="1" y2=".18">
+    <stop stop-color="#37fff3"/>
+    <stop offset=".42" stop-color="#11cbc7"/>
+    <stop offset=".8" stop-color="#04919e"/>
+    <stop offset="1" stop-color="#51ffda"/>
+  </linearGradient>
+  <linearGradient id="rim">
+    <stop stop-color="#00729d"/>
+    <stop offset=".45" stop-color="#036fa8"/>
+    <stop offset=".52" stop-color="#3bffcb"/>
+    <stop offset=".57" stop-color="#0cb9ba"/>
+    <stop offset="1" stop-color="#9dffeb"/>
+  </linearGradient>
+  <g id="chevron" stroke-linejoin="round" stroke-width=".8">
+    <path d="M-28 -36L2 0 -28 36 -34 42 -4 6 -34 -30Z" fill="#04799e" stroke="#0391ba"/>
+    <path d="M-28 36H-5Q-1 36 1 34L31 2 26 10 -4 40Q-6 42 -10 42H-34Z" fill="url(#rim)" stroke="#63fffa"/>
+    <path d="M-28 -36H-5Q-1 -36 1 -34L31 -2Q33 0 31 2L1 34Q-1 36 -5 36H-28L2 0Z" fill="url(#wing)" stroke="#abfffa"/>
+    <path d="M2 0H32L1 34Q-1 36 -5 36H-28Z" fill="url(#fold)"/>
+    <path d="M-28 -36H-5Q-1 -36 1 -34L31 -2M2 0L-28 36H-5" fill="none" stroke="#eaffff" stroke-width="1.2"/>
+    <path d="M-13 -34H-4L28 -1H23Z" fill="#fff" opacity=".2"/>
+    <path d="M-23 34L4 2H9L-20 34Z" fill="#fff" opacity=".24"/>
+  </g>
+  <g id="velocity" transform="translate(312 65) scale(.92) rotate(-13) skewX(-9)">
+    <g class="trails" stroke="url(#trail)" stroke-linecap="round">
+      <path d="M-135 -29H-50M-92 -19H2M-141 -6H-38M-111 8H-25M-81 29H-6M-83 37H-27" opacity=".4"/>
+      <path d="M-107 -27H-42M-112 -4H-52M-74 14H-33M-76 29H-51" stroke-width="2.5" opacity=".55"/>
+      <path d="M-92 -9H-69M-94 12H-64M-91 34H-80M-79 -43H-60M-7 -43H12"/>
+    </g>
+    <use class="chevron" xlink:href="#chevron" x="-37" opacity=".42"/>
+    <g class="chevron middle">
+      <use xlink:href="#chevron" opacity=".7"/>
+      <use xlink:href="#glint" transform="translate(-28 36) scale(.5)"/>
+    </g>
+    <g class="chevron front">
+      <use xlink:href="#chevron" x="37"/>
+      <use xlink:href="#glint" transform="translate(29 -36) scale(.74)"/>
+    </g>
+  </g>
+
+  <linearGradient id="glass" x1=".15" y1=".9" x2=".9" y2=".05">
+    <stop stop-color="#4f33e3"/>
+    <stop offset=".45" stop-color="#9772ff"/>
+    <stop offset=".78" stop-color="#d7adff"/>
+    <stop offset="1" stop-color="#f2dcff"/>
+  </linearGradient>
+  <linearGradient id="edge">
+    <stop stop-color="#d3bbff"/>
+    <stop offset=".07" stop-color="#8868ff"/>
+    <stop offset=".43" stop-color="#331890"/>
+    <stop offset=".5" stop-color="#b990ff"/>
+    <stop offset=".56" stop-color="#803af9"/>
+    <stop offset=".96" stop-color="#c076ff"/>
+    <stop offset="1" stop-color="#f9cdff"/>
+  </linearGradient>
+  <g id="slab" stroke-linejoin="round">
+    <path d="M-62 0V8Q-62 11 -57 13L-7 38Q0 41.5 7 38L57 13Q62 11 62 8V0Z" fill="url(#edge)" stroke="#be95ff"/>
+    <path d="M-57 -5L-7 -30Q0 -33.5 7 -30L57 -5Q67 0 57 5L7 30Q0 33.5 -7 30L-57 5Q-67 0 -57 -5Z" fill="url(#glass)" stroke="#f1deff" stroke-width="1.3"/>
+    <path d="M-57 5L-7 30Q0 33.5 7 30L57 5M-50 13L-25 25.5" fill="none" stroke="#fff" stroke-opacity=".8"/>
+    <path d="M-42 -12L-25 -21 23 22 9 29Z" fill="#fff" opacity=".16"/>
+    <path d="M-21 -23L-18 -24.5 29 19 26 20.5Z" fill="#fff" opacity=".1"/>
+    <path d="M7 35L56 10M-8 35L-54 12" fill="none" stroke="#eba7ff" stroke-opacity=".65"/>
+  </g>
+  <g id="layers" transform="translate(313 66) scale(.93)">
+    <g fill="none" stroke="#b481ff" stroke-width=".8">
+      <path d="M-100 -31L-36 1M-96 29L-38 0M-60 53L50 -2 110 28M47 -5L101 -32M-36 -53L72 1M41 53L-55 5" opacity=".32"/>
+      <path d="M-103 16L-38 -16M88 48L45 26M42 -19L108 -52M-66 -44L-33 -28" opacity=".55" stroke-dasharray="3 5"/>
+    </g>
+    <use xlink:href="#slab" y="22" opacity=".5"/>
+    <g class="middle-plate">
+      <use xlink:href="#slab" opacity=".79"/>
+      <use xlink:href="#glint" transform="translate(-42 17) scale(.57)"/>
+    </g>
+    <g class="upper">
+      <use xlink:href="#slab" y="-22"/>
+      <g transform="translate(0 -22) scale(1 .5) rotate(45)" fill="none" stroke="#fff" stroke-width="2.4">
+        <rect x="-17" y="-17" width="34" height="34" rx="4"/>
+        <rect x="-9" y="-9" width="18" height="18" rx="2.5" fill="#fff" stroke="none" opacity=".88"/>
+        <path id="pins" d="M-10 -18V-25 M0 -18V-25 M10 -18V-25 M-10 18V25 M0 18V25 M10 18V25" stroke-linecap="round"/>
+        <use xlink:href="#pins" transform="rotate(90)"/>
+      </g>
+      <use xlink:href="#glint" transform="translate(43 -34) scale(.78)"/>
+    </g>
+  </g>
+</defs>`;
+
+interface Metric {
+  id: 'velocity' | 'layers';
+  label: string;
+  multiplier: string;
+  ours: string;
+  theirs: string;
+  engine: string;
+  ratio: number;
+  color: string;
+  light: string;
+}
+
+function panel(m: Metric, x: number, zh: boolean): string {
+  const {id, color, light} = m;
+  // Reserve the same space for the multiplier on platforms with different fonts.
+  const numberWidth = m.multiplier.length <= 4 ? 117 : 145;
+  // A lower time corresponds to higher speed, whereas RSS is plotted directly.
+  const up = id === 'velocity' ? m.ratio < 1 : m.ratio > 1;
+  const indicator = m.multiplier === '1.0×' ? 'M-6 0H6' : 'M-5.5 -5.5L5.5 5.5M-5 5.5H5.5V-5';
+  const track = 164;
+  const row = (y: number, label: string, value: string, primary: boolean): string => {
+    const width = (track * Math.min(1, primary ? m.ratio : 1 / m.ratio)).toFixed(2);
+    return `<g class="row" transform="translate(24 ${y})">
+      <circle cx="5" r="4.25" fill="${primary ? color : 'none'}" stroke="${primary ? color : '#8996ae'}" stroke-width="1.5"/>
+      <text x="19" y="5" font-size="15.5" font-weight="${primary ? 600 : 500}" fill="${primary ? '#f9fbff' : '#b5bfd1'}">${escape(label)}</text>
+      <g class="meter">
+        <rect x="111" y="-4" width="${track}" height="8" rx="4" fill="#202939"/>
+        <rect x="111" y="-4" width="${width}" height="8" rx="4" fill="${primary ? color : '#66728e'}"/>${primary ? '' : `
+        <rect x="111" y="-4" width="${width}" height="8" rx="4" fill="url(#ticks)"/>`}
+      </g>
+      <text x="354" y="5" text-anchor="end" font-size="16" font-weight="${primary ? 700 : 500}" fill="${primary ? color : '#c5cedd'}">${escape(value)}</text>
+    </g>`;
+  };
+  return `<g transform="translate(${x} 0)">
+    <defs>
+      <radialGradient id="${id}-glow" cx=".77" cy=".26" r=".53">
+        <stop stop-color="${light}" stop-opacity=".61"/>
+        <stop offset=".5" stop-color="${light}" stop-opacity=".19"/>
+        <stop offset="1" stop-color="${light}" stop-opacity="0"/>
+      </radialGradient>
+      <linearGradient id="${id}-number" x1="0" y1="0" x2="1" y2=".4">
+        <stop stop-color="#fff"/>
+        <stop offset="1" stop-color="${color}"/>
+      </linearGradient>
+      <linearGradient id="${id}-border" x1=".1" y1="1" x2=".9" y2="0">
+        <stop stop-color="#263044"/>
+        <stop offset=".68" stop-color="#303952"/>
+        <stop offset="1" stop-color="${color}" stop-opacity=".67"/>
+      </linearGradient>
+    </defs>
+    <g clip-path="url(#panel)">
+      <rect width="402" height="226" fill="#0b101c"/>
+      <rect width="402" height="226" fill="url(#${id}-glow)"/>
+      <rect x="209" width="193" height="127" fill="url(#dots)"/>
+      <use xlink:href="#${id}"/>
+      <path d="M24 39L29 26H33L28 39Z M32 39L37 26H41L36 39Z" fill="${color}"/>
+      <text class="title" x="50" y="39" font-size="${zh ? 17 : 15}" font-weight="700" letter-spacing="1.3" fill="#f4f6ff">${escape(m.label.toUpperCase())}</text>
+      <text x="22" y="108" font-size="60" font-weight="700" letter-spacing="-2.6" textLength="${numberWidth}" lengthAdjust="spacingAndGlyphs" fill="url(#${id}-number)">${escape(m.multiplier)}</text>
+      <g transform="translate(${numberWidth + 49} 88) scale(1 ${up ? -1 : 1})" stroke="${color}" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+        <circle r="15.5" fill="${color}" fill-opacity=".1" stroke-width="1" stroke-opacity=".33"/>
+        <path d="${indicator}"/>
+      </g>
+      <path d="M24 133.5H378" stroke="#fff" stroke-opacity=".13"/>
+      ${row(163, 'Shotium', m.ours, true)}
+      ${row(196, m.engine, m.theirs, false)}
+    </g>
+    <rect x=".5" y=".5" width="401" height="225" rx="20" fill="none" stroke="url(#${id}-border)"/>
+  </g>`;
+}
+
 export function render(f: Figures, locale: 'en' | 'zh'): string {
-  const isZh = locale === 'zh';
-  const leftTitle = isZh ? '冷启动延迟' : 'Cold start';
-  const leftSuffix = isZh ? '更快' : 'faster';
-
-  const rightTitle = isZh ? '内存峰值' : 'Memory peak';
-  const rightSuffix = isZh ? '更省' : 'less memory';
-
-  const foot1 = isZh
-    ? `GitHub Actions ${f.platform} · 冷启动 p50 对比 Playwright Chromium；高压 1000 张连续测试对比 Chrome 进程树内存峰值`
-    : `Cold start p50 on ${f.platform} (Shotium ${f.cold.ours_ms} ms vs Playwright ${f.cold.theirs_ms} ms) · Memory peak at c4 1,000 shots (${bytes(f.memory.ours_bytes)} vs ${bytes(f.memory.theirs_bytes)})`;
-  const foot2 = isZh
-    ? `shotium ${f.shotium} vs Playwright + Chromium &amp; Puppeteer + Chrome · 全部引擎与平台的数据见下方基准一节`
-    : `shotium ${f.shotium} vs Playwright + Chromium &amp; Puppeteer + Chrome · ${f.platform} GitHub Actions runner · verified in benchmark section`;
-
-  const barW = 175;
-  const barX = 124;
-  const valX = 371;
-
-  const c1OursW = Math.max(10, Math.round(barW * (f.cold.ours_ms / f.cold.theirs_ms)));
-  const c2OursW = Math.max(10, Math.round(barW * (f.memory.ours_bytes / f.memory.theirs_bytes)));
-
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="820" height="190" viewBox="0 0 820 190" role="img" aria-labelledby="title">
-<title id="title">shotium benchmark comparison</title>
+  const zh = locale === 'zh';
+  const {cold, memory} = f;
+  const speed: Metric = {
+    id: 'velocity', label: zh ? '冷启动速度' : 'Cold start speed',
+    multiplier: cold.multiplier, ours: `${cold.ours_ms} ms`, theirs: `${cold.theirs_ms} ms`,
+    engine: cold.theirs_label, ratio: cold.ours_ms / cold.theirs_ms, color: '#57f6da', light: '#00899a',
+  };
+  const peak: Metric = {
+    id: 'layers', label: zh ? '内存峰值' : 'Peak memory',
+    multiplier: memory.multiplier, ours: bytes(memory.ours_bytes), theirs: bytes(memory.theirs_bytes),
+    engine: memory.theirs_label, ratio: memory.ours_bytes / memory.theirs_bytes, color: '#cfabff', light: '#7735d9',
+  };
+  const title = `shotium ${f.shotium} vs ${cold.theirs_full} & ${memory.theirs_full}`;
+  const coldValues = `Shotium ${speed.ours} / ${speed.engine} ${speed.theirs}`;
+  const peakValues = `Shotium ${peak.ours} / ${peak.engine} ${peak.theirs}`;
+  const description = zh
+    ? `冷启动延迟 P50（${speed.multiplier}）为 ${coldValues}。内存峰值（${peak.multiplier}）为 ${peakValues}。条形较短表示启动更快或更省内存。`
+    : `Cold start P50 (${speed.multiplier}) compares ${coldValues}. Memory peak (${peak.multiplier}) compares ${peakValues}. Shorter bars indicate faster starts or less memory.`;
+  const measured = zh ? '实测版本' : 'Tested on';
+  const caption = zh ? '冷启动 P50　·　并发 4，连续截图 1,000 张' : 'Cold start P50　·　1,000 shots at concurrency 4';
+  return `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="820" height="258" viewBox="0 0 820 258" role="img" aria-labelledby="title" aria-describedby="desc" font-family="${FONT}">
+<title id="title">${escape(title)}</title>
+<desc id="desc">${escape(description)}</desc>
+<style>
+  .caption { fill: #5c6a80; }
+  @media (prefers-color-scheme: dark) {
+    .caption { fill: #97a6bb; }
+  }
+  @media (max-width: 600px) {
+    .title { font-size: 19px; letter-spacing: .7px; }
+    .row text { font-size: 22px; transform: translateY(2.5px); }
+    .meter { transform: translateX(91px) scaleX(.57); }
+    .caption { font-size: 18px; }
+    .runner { display: none; }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .chevron { animation: dash 4.4s ease-in-out infinite; }
+    .middle { animation-delay: .15s; }
+    .front { animation-delay: .3s; }
+    .trails { animation: rush 4.4s ease-in-out infinite; }
+    .upper { animation: lift 4.4s ease-in-out infinite; }
+    .middle-plate { animation: float 4.4s ease-in-out infinite; }
+    @keyframes dash {
+      15% { transform: translateX(-3px); }
+      29% { transform: translateX(5px); }
+      52%, 100% { transform: translateX(0); }
+    }
+    @keyframes rush {
+      28% { transform: translateX(-16px); opacity: .45; }
+      52%, 100% { transform: translateX(0); }
+    }
+    @keyframes lift { 50% { transform: translateY(-6px); } }
+    @keyframes float { 50% { transform: translateY(-3px); } }
+  }
+</style>
+${ARTWORK}
 <defs>
-  <!-- Card background: elevated rich slate-navy, no pitch-black falloff -->
-  <linearGradient id="cardBg" x1="0" y1="0" x2="0" y2="1">
-    <stop offset="0%" stop-color="#1c1f2b"/>
-    <stop offset="55%" stop-color="#161924"/>
-    <stop offset="100%" stop-color="#131520"/>
-  </linearGradient>
-
-  <!-- Card borders with clear top-to-bottom definition -->
-  <linearGradient id="cardBorderCyan" x1="0" y1="0" x2="0" y2="1">
-    <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.6"/>
-    <stop offset="35%" stop-color="#353b50" stop-opacity="0.95"/>
-    <stop offset="100%" stop-color="#272c3d" stop-opacity="0.8"/>
-  </linearGradient>
-
-  <linearGradient id="cardBorderIndigo" x1="0" y1="0" x2="0" y2="1">
-    <stop offset="0%" stop-color="#818cf8" stop-opacity="0.6"/>
-    <stop offset="35%" stop-color="#353b50" stop-opacity="0.95"/>
-    <stop offset="100%" stop-color="#272c3d" stop-opacity="0.8"/>
-  </linearGradient>
-
-  <!-- Specular top highlight line -->
-  <linearGradient id="specularGlow" x1="0" y1="0" x2="1" y2="0">
-    <stop offset="0%" stop-color="#ffffff" stop-opacity="0"/>
-    <stop offset="30%" stop-color="#ffffff" stop-opacity="0.28"/>
-    <stop offset="70%" stop-color="#ffffff" stop-opacity="0.28"/>
-    <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
-  </linearGradient>
-
-  <!-- Key light (top-right) -->
-  <radialGradient id="keyCyan" cx="85%" cy="12%" r="65%">
-    <stop offset="0%" stop-color="#0ea5e9" stop-opacity="0.20"/>
-    <stop offset="100%" stop-color="#0ea5e9" stop-opacity="0"/>
-  </radialGradient>
-
-  <radialGradient id="keyIndigo" cx="85%" cy="12%" r="65%">
-    <stop offset="0%" stop-color="#6366f1" stop-opacity="0.20"/>
-    <stop offset="100%" stop-color="#6366f1" stop-opacity="0"/>
-  </radialGradient>
-
-  <!-- Fill light (bottom-left) to illuminate the bottom and left areas -->
-  <radialGradient id="fillCyan" cx="12%" cy="88%" r="60%">
-    <stop offset="0%" stop-color="#0284c7" stop-opacity="0.14"/>
-    <stop offset="100%" stop-color="#0284c7" stop-opacity="0"/>
-  </radialGradient>
-
-  <radialGradient id="fillIndigo" cx="12%" cy="88%" r="60%">
-    <stop offset="0%" stop-color="#4f46e5" stop-opacity="0.14"/>
-    <stop offset="100%" stop-color="#4f46e5" stop-opacity="0"/>
-  </radialGradient>
-
-  <!-- Metric text gradients -->
-  <linearGradient id="metricCyan" x1="0%" y1="0%" x2="100%" y2="0%">
-    <stop offset="0%" stop-color="#38bdf8"/>
-    <stop offset="100%" stop-color="#60a5fa"/>
-  </linearGradient>
-
-  <linearGradient id="metricIndigo" x1="0%" y1="0%" x2="100%" y2="0%">
-    <stop offset="0%" stop-color="#a78bfa"/>
-    <stop offset="100%" stop-color="#c084fc"/>
-  </linearGradient>
-
-  <!-- Bar gradients -->
-  <linearGradient id="barCyan" x1="0%" y1="0%" x2="100%" y2="0%">
-    <stop offset="0%" stop-color="#38bdf8"/>
-    <stop offset="100%" stop-color="#60a5fa"/>
-  </linearGradient>
-
-  <linearGradient id="barIndigo" x1="0%" y1="0%" x2="100%" y2="0%">
-    <stop offset="0%" stop-color="#818cf8"/>
-    <stop offset="100%" stop-color="#c084fc"/>
-  </linearGradient>
-
-  <linearGradient id="lensGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-    <stop offset="0%" stop-color="#38bdf8"/>
-    <stop offset="100%" stop-color="#2563eb"/>
-  </linearGradient>
+  <clipPath id="panel"><rect width="402" height="226" rx="20"/></clipPath>
+  <pattern id="dots" width="14" height="14" patternUnits="userSpaceOnUse">
+    <circle cx="4" cy="5" r=".75" fill="#b6d4f3" opacity=".18"/>
+  </pattern>
+  <pattern id="ticks" width="5" height="8" patternTransform="skewX(-25)" patternUnits="userSpaceOnUse">
+    <rect width="1.6" height="8" fill="#080c10" opacity=".52"/>
+  </pattern>
 </defs>
-
-<!-- LEFT CARD: COLD START -->
-<g transform="translate(0 0)">
-  <!-- Subtle elevation shadow -->
-  <rect x="0.5" y="2" width="395" height="149" rx="14" fill="#000000" opacity="0.18"/>
-  <!-- Card base -->
-  <rect x="0.5" y="0.5" width="395" height="149" rx="14" fill="url(#cardBg)" stroke="url(#cardBorderCyan)"/>
-  <!-- Key light (top-right) -->
-  <rect x="0.5" y="0.5" width="395" height="149" rx="14" fill="url(#keyCyan)"/>
-  <!-- Fill light (bottom-left) -->
-  <rect x="0.5" y="0.5" width="395" height="149" rx="14" fill="url(#fillCyan)"/>
-  <!-- Specular top edge -->
-  <path d="M 20 1 L 375 1" stroke="url(#specularGlow)" stroke-width="1"/>
-
-  <!-- Title & Metric -->
-  <text x="24" y="47" font-family="${FONT}">
-    <tspan font-size="18" font-weight="700" fill="#ffffff">${escape(leftTitle)}</tspan>
-    <tspan font-size="16" font-weight="400" fill="#64748b"> · </tspan>
-    <tspan font-size="28" font-weight="800" fill="url(#metricCyan)">${escape(f.cold.multiplier)}</tspan>
-    <tspan font-size="14" font-weight="500" fill="#94a3b8"> ${escape(leftSuffix)}</tspan>
-  </text>
-
-  <!-- Row 1: Shotium -->
-  ${shotiumIcon(34, 88)}
-  <text x="50" y="92" font-family="${FONT}" font-size="12" font-weight="600" fill="#f1f5f9">Shotium</text>
-  <rect x="${barX}" y="83" width="${barW}" height="10" rx="5" fill="#1e222e" stroke="#2d3345" stroke-width="0.75"/>
-  <rect x="${barX}" y="83" width="${c1OursW}" height="10" rx="5" fill="url(#barCyan)"/>
-  <text x="${valX}" y="92" text-anchor="end" font-family="${FONT}" font-size="13" font-weight="700" fill="#38bdf8">${f.cold.ours_ms} ms</text>
-
-  <!-- Row 2: Playwright -->
-  ${chromeIcon(34, 118)}
-  <text x="50" y="122" font-family="${FONT}" font-size="12" font-weight="500" fill="#a4adc0">${escape(f.cold.theirs_label)}</text>
-  <rect x="${barX}" y="113" width="${barW}" height="10" rx="5" fill="#1e222e" stroke="#2d3345" stroke-width="0.75"/>
-  <rect x="${barX}" y="113" width="${barW}" height="10" rx="5" fill="#44485a"/>
-  <text x="${valX}" y="122" text-anchor="end" font-family="${FONT}" font-size="13" font-weight="500" fill="#a4adc0">${f.cold.theirs_ms} ms</text>
-</g>
-
-<!-- RIGHT CARD: MEMORY PEAK -->
-<g transform="translate(425 0)">
-  <!-- Subtle elevation shadow -->
-  <rect x="0.5" y="2" width="395" height="149" rx="14" fill="#000000" opacity="0.18"/>
-  <!-- Card base -->
-  <rect x="0.5" y="0.5" width="395" height="149" rx="14" fill="url(#cardBg)" stroke="url(#cardBorderIndigo)"/>
-  <!-- Key light (top-right) -->
-  <rect x="0.5" y="0.5" width="395" height="149" rx="14" fill="url(#keyIndigo)"/>
-  <!-- Fill light (bottom-left) -->
-  <rect x="0.5" y="0.5" width="395" height="149" rx="14" fill="url(#fillIndigo)"/>
-  <!-- Specular top edge -->
-  <path d="M 20 1 L 375 1" stroke="url(#specularGlow)" stroke-width="1"/>
-
-  <!-- Title & Metric -->
-  <text x="24" y="47" font-family="${FONT}">
-    <tspan font-size="18" font-weight="700" fill="#ffffff">${escape(rightTitle)}</tspan>
-    <tspan font-size="16" font-weight="400" fill="#64748b"> · </tspan>
-    <tspan font-size="28" font-weight="800" fill="url(#metricIndigo)">${escape(f.memory.multiplier)}</tspan>
-    <tspan font-size="14" font-weight="500" fill="#94a3b8"> ${escape(rightSuffix)}</tspan>
-  </text>
-
-  <!-- Row 1: Shotium -->
-  ${shotiumIcon(34, 88)}
-  <text x="50" y="92" font-family="${FONT}" font-size="12" font-weight="600" fill="#f1f5f9">Shotium</text>
-  <rect x="${barX}" y="83" width="${barW}" height="10" rx="5" fill="#1e222e" stroke="#2d3345" stroke-width="0.75"/>
-  <rect x="${barX}" y="83" width="${c2OursW}" height="10" rx="5" fill="url(#barIndigo)"/>
-  <text x="${valX}" y="92" text-anchor="end" font-family="${FONT}" font-size="13" font-weight="700" fill="#c084fc">${bytes(f.memory.ours_bytes)}</text>
-
-  <!-- Row 2: Chrome -->
-  ${chromeIcon(34, 118)}
-  <text x="50" y="122" font-family="${FONT}" font-size="12" font-weight="500" fill="#a4adc0">${escape(f.memory.theirs_label)}</text>
-  <rect x="${barX}" y="113" width="${barW}" height="10" rx="5" fill="#1e222e" stroke="#2d3345" stroke-width="0.75"/>
-  <rect x="${barX}" y="113" width="${barW}" height="10" rx="5" fill="#44485a"/>
-  <text x="${valX}" y="122" text-anchor="end" font-family="${FONT}" font-size="13" font-weight="500" fill="#a4adc0">${bytes(f.memory.theirs_bytes)}</text>
-</g>
-
-<!-- FOOTERS -->
-<text x="410" y="167" text-anchor="middle" font-family="${FONT}" font-size="11" fill="#717a8c">${foot1}</text>
-<text x="410" y="182" text-anchor="middle" font-family="${FONT}" font-size="11" fill="#717a8c">${foot2}</text>
+${panel(speed, 0, zh)}
+${panel(peak, 418, zh)}
+<text class="caption" x="410" y="249" text-anchor="middle" font-size="12.5">${measured} v${escape(f.shotium)}　·　<tspan class="runner">GitHub Actions　·　</tspan>${escape(f.platform)}　·　${caption}</text>
 </svg>`;
 }
 
