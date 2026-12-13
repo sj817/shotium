@@ -1,0 +1,485 @@
+{
+  "schema_version": 1,
+  "generated_utc": "2026-12-13T14:12:41.000Z",
+  "status": "complete",
+  "quality_status": "noisy",
+  "evidence_status": "complete",
+  "publishable": true,
+  "shotium_version": "0.15.0",
+  "profile": "full",
+  "seed": "f2a1582f01773adbf540f29b68feecd0c66e3507",
+  "run_id": "49114644047",
+  "run_attempt": 1,
+  "run_url": "https://github.com/sj817/shotium/actions/runs/49114644047",
+  "source_sha": "f2a1582f01773adbf540f29b68feecd0c66e3507",
+  "platforms": [
+    {
+      "platform": "linux-x64",
+      "missing": false,
+      "status": "fail",
+      "quality_status": "pass",
+      "shards_complete": true,
+      "summary_sha256": "0372bca2610090b183e0adef63a009e225801d4aa0b40f05957c9eae1b6357c5",
+      "permanent_sha256": {
+        "summary.json": "0372bca2610090b183e0adef63a009e225801d4aa0b40f05957c9eae1b6357c5",
+        "samples.jsonl": "c45f1384745ecfca8b1082fd0502b3d8eec5b95a6cc588b14a0fa1aadd2e2e72",
+        "quality.json": "9158e3cc44f4115f6b901e1370850cec6368a70b79c583172566e6ff6d25ab08",
+        "failures.json": "b84a6ac2c8ae25ac615ae77c6e5b930f2a8eb6e52590d75c0448f2c099491934"
+      },
+      "archived_files": [
+        "summary.json",
+        "quality.json",
+        "failures.json"
+      ],
+      "artifact_error": null,
+      "evidence_complete": true,
+      "artifacts": [
+        {
+          "shard": "parallel",
+          "name": "benchmark-evidence-linux-amd64-parallel-49114644047-a1",
+          "sha256": "7053cff624371f7cad11e9902362a364811e39d59f269de5e42f1305288b043a",
+          "run_url": "https://github.com/sj817/shotium/actions/runs/49114644047",
+          "uploaded": true,
+          "actions_artifact_id": "16676148132",
+          "actions_artifact_url": "https://github.com/sj817/shotium/actions/runs/49114644047/artifacts/16676148132",
+          "actions_artifact_digest": "92070bb6371e1c9c8392d7f797a5690a75e8a9d30c6048024e5b6d9e48b1f417"
+        },
+        {
+          "shard": "resident",
+          "name": "benchmark-evidence-linux-amd64-resident-49114644047-a1",
+          "sha256": "2ea0cd286724b71fa5b6584d7ddb98ad43f86f82bba9ef0afcde41bb33877bf6",
+          "run_url": "https://github.com/sj817/shotium/actions/runs/49114644047",
+          "uploaded": true,
+          "actions_artifact_id": "16676946073",
+          "actions_artifact_url": "https://github.com/sj817/shotium/actions/runs/49114644047/artifacts/16676946073",
+          "actions_artifact_digest": "1c043fb144050de3c229e0b5626b298406a3ebffd3068effbcf05d5bfc5f9919"
+        },
+        {
+          "shard": "resilience",
+          "name": "benchmark-evidence-linux-amd64-resilience-49114644047-a1",
+          "sha256": "a7314a87351a1e299d8b37531b8eabffe22300c064666190be73eb1e2dd6c303",
+          "run_url": "https://github.com/sj817/shotium/actions/runs/49114644047",
+          "uploaded": true,
+          "actions_artifact_id": "16677082457",
+          "actions_artifact_url": "https://github.com/sj817/shotium/actions/runs/49114644047/artifacts/16677082457",
+          "actions_artifact_digest": "af7ad43f27f9f3b3edd73745e43c351ea1d3e4c741a8ff5db6e60f6f0f174f1c"
+        },
+        {
+          "shard": "startup",
+          "name": "benchmark-evidence-linux-amd64-startup-49114644047-a1",
+          "sha256": "e33eb98aa08f68364b63eefb323408f124f6cfc8e5ad4a3c5890265bab0ac51f",
+          "run_url": "https://github.com/sj817/shotium/actions/runs/49114644047",
+          "uploaded": true,
+          "actions_artifact_id": "16677490183",
+          "actions_artifact_url": "https://github.com/sj817/shotium/actions/runs/49114644047/artifacts/16677490183",
+          "actions_artifact_digest": "151a326a6395db32209ba4990711fbf3bb7dfa37ff27dc732f0786719f27f6e4"
+        },
+        {
+          "shard": "throughput",
+          "name": "benchmark-evidence-linux-amd64-throughput-49114644047-a1",
+          "sha256": "764c10b0a4588b6926d4012981efdb6bbff7593041fe4bc0c2583f0ed61c5741",
+          "run_url": "https://github.com/sj817/shotium/actions/runs/49114644047",
+          "uploaded": true,
+          "actions_artifact_id": "16676931719",
+          "actions_artifact_url": "https://github.com/sj817/shotium/actions/runs/49114644047/artifacts/16676931719",
+          "actions_artifact_digest": "2629fe7924a0f235a98bff26c0ce57fa29179e2a9c9e7540ff77325d29e9f079"
+        }
+      ],
+      "artifact": {
+        "kind": "sharded-evidence-index",
+        "sha256": "6eccc748f56a4bf2122be1dff841e86af723c08dd0b936894d311bb432ce8f3a",
+        "uploaded": true
+      }
+    },
+    {
+      "platform": "linux-arm64",
+      "missing": false,
+      "status": "fail",
+      "quality_status": "pass",
+      "shards_complete": true,
+      "summary_sha256": "8179850d34a0466f168f09c1bf724e736f2d210b489bf61613ea774f89769a08",
+      "permanent_sha256": {
+        "summary.json": "8179850d34a0466f168f09c1bf724e736f2d210b489bf61613ea774f89769a08",
+        "samples.jsonl": "e006bdfbf97ecea6b8d44ff1feecbe4ac2c89f46aa5512438301836b8b794f62",
+        "quality.json": "edc9bb0bfae782052a392c1ec82d0392922b8e37384102190ee85d2f16a05ab1",
+        "failures.json": "b84a6ac2c8ae25ac615ae77c6e5b930f2a8eb6e52590d75c0448f2c099491934"
+      },
+      "archived_files": [
+        "summary.json",
+        "quality.json",
+        "failures.json"
+      ],
+      "artifact_error": null,
+      "evidence_complete": true,
+      "artifacts": [
+        {
+          "shard": "parallel",
+          "name": "benchmark-evidence-linux-arm64-parallel-49114644047-a1",
+          "sha256": "b84dde352218b0c2c800fc3eaa2c6d0f98517ee0667f24ce70bfe696916f1bda",
+          "run_url": "https://github.com/sj817/shotium/actions/runs/49114644047",
+          "uploaded": true,
+          "actions_artifact_id": "16676157843",
+          "actions_artifact_url": "https://github.com/sj817/shotium/actions/runs/49114644047/artifacts/16676157843",
+          "actions_artifact_digest": "bc5c4c3470621cd7769b08a83907fdda38c32d78dbe1a619aaf24244df5a39e0"
+        },
+        {
+          "shard": "resident",
+          "name": "benchmark-evidence-linux-arm64-resident-49114644047-a1",
+          "sha256": "77e286d5d3026300713d345081580e3e0dc3915ad35d48d03ebb68fd0d7dc863",
+          "run_url": "https://github.com/sj817/shotium/actions/runs/49114644047",
+          "uploaded": true,
+          "actions_artifact_id": "16676353630",
+          "actions_artifact_url": "https://github.com/sj817/shotium/actions/runs/49114644047/artifacts/16676353630",
+          "actions_artifact_digest": "424bbb1ae1e4f32e5081ca3283581d08744a825c3b4b76aeb9457ce972ff9116"
+        },
+        {
+          "shard": "resilience",
+          "name": "benchmark-evidence-linux-arm64-resilience-49114644047-a1",
+          "sha256": "b4bc71dbf7bc6dbd2062af6100e0958b2eb6420ec4903ad98545f3ac444bd110",
+          "run_url": "https://github.com/sj817/shotium/actions/runs/49114644047",
+          "uploaded": true,
+          "actions_artifact_id": "16676668426",
+          "actions_artifact_url": "https://github.com/sj817/shotium/actions/runs/49114644047/artifacts/16676668426",
+          "actions_artifact_digest": "9895d646bafb549cc140d31119ad12b52c7fe79c167b8e087a9ef3816781256c"
+        },
+        {
+          "shard": "startup",
+          "name": "benchmark-evidence-linux-arm64-startup-49114644047-a1",
+          "sha256": "e57a9eee6246b66f9e41133fc40e2670573e3b69b22e4ddd8dda7ee4cf37ec8c",
+          "run_url": "https://github.com/sj817/shotium/actions/runs/49114644047",
+          "uploaded": true,
+          "actions_artifact_id": "16676414066",
+          "actions_artifact_url": "https://github.com/sj817/shotium/actions/runs/49114644047/artifacts/16676414066",
+          "actions_artifact_digest": "e2c579195fe8766256d40e79d34815101a77008500e81a9f9964541df5be8cee"
+        },
+        {
+          "shard": "throughput",
+          "name": "benchmark-evidence-linux-arm64-throughput-49114644047-a1",
+          "sha256": "d9dd2bc9f2278d0d79769479a65d75a63bfb654873a5d9bdc537b6b1aa026cca",
+          "run_url": "https://github.com/sj817/shotium/actions/runs/49114644047",
+          "uploaded": true,
+          "actions_artifact_id": "16675649898",
+          "actions_artifact_url": "https://github.com/sj817/shotium/actions/runs/49114644047/artifacts/16675649898",
+          "actions_artifact_digest": "93124f920fc73e15ae158c62e8339e7af04dd2e3300820ca3086f313ec33209c"
+        }
+      ],
+      "artifact": {
+        "kind": "sharded-evidence-index",
+        "sha256": "1ef95e7b10a23476ae0bd69b2ea5fa5d9f80c28afe088c2e191152ad48d4fd8a",
+        "uploaded": true
+      }
+    },
+    {
+      "platform": "win32-x64",
+      "missing": false,
+      "status": "fail",
+      "quality_status": "noisy",
+      "shards_complete": true,
+      "summary_sha256": "d5707f7df7ccaef6958199fd4af061fca8480cf7f30549b72a6d84205eff1513",
+      "permanent_sha256": {
+        "summary.json": "d5707f7df7ccaef6958199fd4af061fca8480cf7f30549b72a6d84205eff1513",
+        "samples.jsonl": "e1444987415879878eac97f68d076b1f84edcacdced3384afd90ba9a02917ac7",
+        "quality.json": "b09d3259b521a25b010d20f5c8507fceff3e7ada6f5499723161b5a22d91f01a",
+        "failures.json": "24f4a0c97937a36185e835c46375dc3fe0c044c25b615dfdfebc56bfa75ff947"
+      },
+      "archived_files": [
+        "summary.json",
+        "quality.json",
+        "failures.json"
+      ],
+      "artifact_error": null,
+      "evidence_complete": true,
+      "artifacts": [
+        {
+          "shard": "parallel",
+          "name": "benchmark-evidence-windows-amd64-parallel-49114644047-a1",
+          "sha256": "d22604dd52e49bfa4977dbd51497961af9885b818ffde9ef7b8ae0a2bebf80db",
+          "run_url": "https://github.com/sj817/shotium/actions/runs/49114644047",
+          "uploaded": true,
+          "actions_artifact_id": "16676938346",
+          "actions_artifact_url": "https://github.com/sj817/shotium/actions/runs/49114644047/artifacts/16676938346",
+          "actions_artifact_digest": "134f5dd84959963eaa9438b13915ad2e8f1a2d4247d4ab96cafd2da24c92fcce"
+        },
+        {
+          "shard": "resident",
+          "name": "benchmark-evidence-windows-amd64-resident-49114644047-a1",
+          "sha256": "ea84258635ecd9ef816b00c59138df9435fe19fc712dbf16653e3767958adc2b",
+          "run_url": "https://github.com/sj817/shotium/actions/runs/49114644047",
+          "uploaded": true,
+          "actions_artifact_id": "16676852052",
+          "actions_artifact_url": "https://github.com/sj817/shotium/actions/runs/49114644047/artifacts/16676852052",
+          "actions_artifact_digest": "1b484ffbbd822ffb003b1d671ed8da633e35dabaf36a704599c9f2d2c0358a6b"
+        },
+        {
+          "shard": "resilience",
+          "name": "benchmark-evidence-windows-amd64-resilience-49114644047-a1",
+          "sha256": "d9a108b921921e7865f6b168ed1cba13833ed8f2c95785ddaa8c1c9cb9ccf37e",
+          "run_url": "https://github.com/sj817/shotium/actions/runs/49114644047",
+          "uploaded": true,
+          "actions_artifact_id": "16677655693",
+          "actions_artifact_url": "https://github.com/sj817/shotium/actions/runs/49114644047/artifacts/16677655693",
+          "actions_artifact_digest": "64c12ba2ff94cb6b9b2fa42634bab22d1ee407079a837f9d8fddb154a53f39a2"
+        },
+        {
+          "shard": "startup",
+          "name": "benchmark-evidence-windows-amd64-startup-49114644047-a1",
+          "sha256": "028a8773462cece05fecb763fc4e66632239331fcf80ccd49058bbd4ff448ed6",
+          "run_url": "https://github.com/sj817/shotium/actions/runs/49114644047",
+          "uploaded": true,
+          "actions_artifact_id": "16677174071",
+          "actions_artifact_url": "https://github.com/sj817/shotium/actions/runs/49114644047/artifacts/16677174071",
+          "actions_artifact_digest": "e0c23587e6b1bf6a031fc0d7d1dec1b6162d09fa693fa82c09b7d21daace81dc"
+        },
+        {
+          "shard": "throughput",
+          "name": "benchmark-evidence-windows-amd64-throughput-49114644047-a1",
+          "sha256": "ec5735a695c5444789fdb6e66fada315781ddc7b4734e7bf28e757001cfe56ff",
+          "run_url": "https://github.com/sj817/shotium/actions/runs/49114644047",
+          "uploaded": true,
+          "actions_artifact_id": "16677041516",
+          "actions_artifact_url": "https://github.com/sj817/shotium/actions/runs/49114644047/artifacts/16677041516",
+          "actions_artifact_digest": "1eb3e1424f4c9dd5ddede6a68c7fc14cad1866e2022f9f56d05524a397b6577e"
+        }
+      ],
+      "artifact": {
+        "kind": "sharded-evidence-index",
+        "sha256": "502ff45785768e53b8e74aa724c4fe00d7f3b7dab6f3d677804fd4841e7d2940",
+        "uploaded": true
+      }
+    },
+    {
+      "platform": "win32-arm64",
+      "missing": false,
+      "status": "pass",
+      "quality_status": "pass",
+      "shards_complete": true,
+      "summary_sha256": "27e5ffafe679e4eb311cdfb9c696f9cedeab7a4eb735b9efe6dfeac62be98848",
+      "permanent_sha256": {
+        "summary.json": "27e5ffafe679e4eb311cdfb9c696f9cedeab7a4eb735b9efe6dfeac62be98848",
+        "samples.jsonl": "23f2bd36b75faaa89663f04777f4c9d2d6c983a41052befbee66d3831debacdd",
+        "quality.json": "a669502f8059b4c0ae382efb4f230f421f090eb0b7edbc9ed98ea8080acbb33d",
+        "failures.json": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570"
+      },
+      "archived_files": [
+        "summary.json",
+        "quality.json",
+        "failures.json"
+      ],
+      "artifact_error": null,
+      "evidence_complete": true,
+      "artifacts": [
+        {
+          "shard": "parallel",
+          "name": "benchmark-evidence-windows-arm64-parallel-49114644047-a1",
+          "sha256": "ce70a3e5b8176115ea9f5f0c7c6ec15049203e388749377f01401027a5dd1f8d",
+          "run_url": "https://github.com/sj817/shotium/actions/runs/49114644047",
+          "uploaded": true,
+          "actions_artifact_id": "16677190032",
+          "actions_artifact_url": "https://github.com/sj817/shotium/actions/runs/49114644047/artifacts/16677190032",
+          "actions_artifact_digest": "87eeef44da08d531661afb0c432de81425f49d23f155c1a66dbe0b0a84acddc8"
+        },
+        {
+          "shard": "resident",
+          "name": "benchmark-evidence-windows-arm64-resident-49114644047-a1",
+          "sha256": "529e38bcf416bb6dc19da7487d8df00e7a4d2b6740d85cb6c0d0079e4e9db0a8",
+          "run_url": "https://github.com/sj817/shotium/actions/runs/49114644047",
+          "uploaded": true,
+          "actions_artifact_id": "16676308546",
+          "actions_artifact_url": "https://github.com/sj817/shotium/actions/runs/49114644047/artifacts/16676308546",
+          "actions_artifact_digest": "69554e763bf509e64b62c62b82954b1149251cffdbdf90f8755ae8707b15c75a"
+        },
+        {
+          "shard": "resilience",
+          "name": "benchmark-evidence-windows-arm64-resilience-49114644047-a1",
+          "sha256": "c78d604fa4eda7bcf7fa838a682815dffb61fbb3a037c7d09bffca903f13b10e",
+          "run_url": "https://github.com/sj817/shotium/actions/runs/49114644047",
+          "uploaded": true,
+          "actions_artifact_id": "16676354564",
+          "actions_artifact_url": "https://github.com/sj817/shotium/actions/runs/49114644047/artifacts/16676354564",
+          "actions_artifact_digest": "6235e292e9c26ca22a72a0024fb4eb69e66db55413ac4c2b668d303c7f3ec22a"
+        },
+        {
+          "shard": "startup",
+          "name": "benchmark-evidence-windows-arm64-startup-49114644047-a1",
+          "sha256": "b19f71802ec952550cf0094057764b19f9ac58030a5bdda9940fd3d7a774c123",
+          "run_url": "https://github.com/sj817/shotium/actions/runs/49114644047",
+          "uploaded": true,
+          "actions_artifact_id": "16676199400",
+          "actions_artifact_url": "https://github.com/sj817/shotium/actions/runs/49114644047/artifacts/16676199400",
+          "actions_artifact_digest": "2eec1b7c096de0be731315751960e238d1bac24d540cda9421ee848c73b476e1"
+        },
+        {
+          "shard": "throughput",
+          "name": "benchmark-evidence-windows-arm64-throughput-49114644047-a1",
+          "sha256": "56a9ad7953038e5d4609f3868679db3ec8550ea0eff64b0402594d3b4355d8a6",
+          "run_url": "https://github.com/sj817/shotium/actions/runs/49114644047",
+          "uploaded": true,
+          "actions_artifact_id": "16676985872",
+          "actions_artifact_url": "https://github.com/sj817/shotium/actions/runs/49114644047/artifacts/16676985872",
+          "actions_artifact_digest": "694a1e44b9e0c3ff44035736701e4f152a844f4a4565bd4979e85fbacd953c8e"
+        }
+      ],
+      "artifact": {
+        "kind": "sharded-evidence-index",
+        "sha256": "3157032df53d49d085a3b29fe518f8aaafd191f9a7207f0b9e6837cf4188ef34",
+        "uploaded": true
+      }
+    },
+    {
+      "platform": "darwin-x64",
+      "missing": false,
+      "status": "fail",
+      "quality_status": "pass",
+      "shards_complete": true,
+      "summary_sha256": "713ff446dda1102b9a5fdb2547bb007ff51d7c0cddee3e136a58e07e4eb549b6",
+      "permanent_sha256": {
+        "summary.json": "713ff446dda1102b9a5fdb2547bb007ff51d7c0cddee3e136a58e07e4eb549b6",
+        "samples.jsonl": "f6a464c946b80973f288e4300a269c95ef8a2149036c9bcec27a0980ff054c02",
+        "quality.json": "46ffae960fdf6f2506f2d9343a4bc1e17c46d7918f42a42176f0c8380c329be3",
+        "failures.json": "7b3b91e4525c4b23f01fa56692a9ad7cb558961c82138f13ce38e0df2e3920ca"
+      },
+      "archived_files": [
+        "summary.json",
+        "quality.json",
+        "failures.json"
+      ],
+      "artifact_error": null,
+      "evidence_complete": true,
+      "artifacts": [
+        {
+          "shard": "parallel",
+          "name": "benchmark-evidence-macos-amd64-parallel-49114644047-a1",
+          "sha256": "f0de5e4be0025c01da2cc51c9504d5083b2fe761772d58eed2da2c01cfea0fa3",
+          "run_url": "https://github.com/sj817/shotium/actions/runs/49114644047",
+          "uploaded": true,
+          "actions_artifact_id": "16677443265",
+          "actions_artifact_url": "https://github.com/sj817/shotium/actions/runs/49114644047/artifacts/16677443265",
+          "actions_artifact_digest": "d2f2dac5adb82cbbe0ad7ecf631e254a159045bf2497507a46395c1e8aff972f"
+        },
+        {
+          "shard": "resident",
+          "name": "benchmark-evidence-macos-amd64-resident-49114644047-a1",
+          "sha256": "2c0cd195d5808da6904bd75a32f3d6bbcefe6845103edece670643e1936051d3",
+          "run_url": "https://github.com/sj817/shotium/actions/runs/49114644047",
+          "uploaded": true,
+          "actions_artifact_id": "16677015977",
+          "actions_artifact_url": "https://github.com/sj817/shotium/actions/runs/49114644047/artifacts/16677015977",
+          "actions_artifact_digest": "38266b0f52f134be50464d85c3a49ce06ad83f5bd0487a152203709be4e163b6"
+        },
+        {
+          "shard": "resilience",
+          "name": "benchmark-evidence-macos-amd64-resilience-49114644047-a1",
+          "sha256": "7d299863ae7f6f71bd4cb960871443a0e53a7e9c00cc3024414a262005140e84",
+          "run_url": "https://github.com/sj817/shotium/actions/runs/49114644047",
+          "uploaded": true,
+          "actions_artifact_id": "16678865366",
+          "actions_artifact_url": "https://github.com/sj817/shotium/actions/runs/49114644047/artifacts/16678865366",
+          "actions_artifact_digest": "9a298499976f130e94c5884ce827b3e777dd691f9a72c63ef1a444cfee92938c"
+        },
+        {
+          "shard": "startup",
+          "name": "benchmark-evidence-macos-amd64-startup-49114644047-a1",
+          "sha256": "c56d2b6f3fc2aa23219bf6c71a5bbc3581eb6e0a07b0750a068e641544f09c98",
+          "run_url": "https://github.com/sj817/shotium/actions/runs/49114644047",
+          "uploaded": true,
+          "actions_artifact_id": "16678110291",
+          "actions_artifact_url": "https://github.com/sj817/shotium/actions/runs/49114644047/artifacts/16678110291",
+          "actions_artifact_digest": "151873012247d7a578091b909209b615426858146202d550fc5f1d5a761581f0"
+        },
+        {
+          "shard": "throughput",
+          "name": "benchmark-evidence-macos-amd64-throughput-49114644047-a1",
+          "sha256": "f41bc324ee052334f41b6ec8386a7e910f729d2df7dc842c5338afa15cbdbb4a",
+          "run_url": "https://github.com/sj817/shotium/actions/runs/49114644047",
+          "uploaded": true,
+          "actions_artifact_id": "16676513193",
+          "actions_artifact_url": "https://github.com/sj817/shotium/actions/runs/49114644047/artifacts/16676513193",
+          "actions_artifact_digest": "d84f05ea942f626afe18e459c107906687760516d377e0b602946f52288f06b0"
+        }
+      ],
+      "artifact": {
+        "kind": "sharded-evidence-index",
+        "sha256": "df007e23fb2b2dc6fc40e24803477f66c9ad0c99d7076c1bb2de864202e1e8dc",
+        "uploaded": true
+      }
+    },
+    {
+      "platform": "darwin-arm64",
+      "missing": false,
+      "status": "fail",
+      "quality_status": "noisy",
+      "shards_complete": true,
+      "summary_sha256": "604883ba64c20c25f94d6d1b9b6cae2302a8aab5370a4be55c8c019d3f58d9cd",
+      "permanent_sha256": {
+        "summary.json": "604883ba64c20c25f94d6d1b9b6cae2302a8aab5370a4be55c8c019d3f58d9cd",
+        "samples.jsonl": "1b540f498c106ce7ed5a4d06ec56c6c493bbc1950f4821a386612b044977cc88",
+        "quality.json": "60c54bc10caa36a9aa3c5074b690fc32755cc1b84d9fce05becfc66ff1fb820f",
+        "failures.json": "411d86e7d9a148bff764790fa124c1bc30b0913b99d9405da456211ea499c56b"
+      },
+      "archived_files": [
+        "summary.json",
+        "quality.json",
+        "failures.json"
+      ],
+      "artifact_error": null,
+      "evidence_complete": true,
+      "artifacts": [
+        {
+          "shard": "parallel",
+          "name": "benchmark-evidence-macos-arm64-parallel-49114644047-a1",
+          "sha256": "4adde175040578dcb124a5e968c3acd0d89172edf5f1812f518afd3bdfdbd244",
+          "run_url": "https://github.com/sj817/shotium/actions/runs/49114644047",
+          "uploaded": true,
+          "actions_artifact_id": "16676718454",
+          "actions_artifact_url": "https://github.com/sj817/shotium/actions/runs/49114644047/artifacts/16676718454",
+          "actions_artifact_digest": "f6ade003a3412ba536c0c7aceadb06f6996851c2d517aad5c515736237decdfb"
+        },
+        {
+          "shard": "resident",
+          "name": "benchmark-evidence-macos-arm64-resident-49114644047-a1",
+          "sha256": "5aef4ccfb6b12efd9b48f7c8dfe58cda79493d20943424893beaee93d8f13c60",
+          "run_url": "https://github.com/sj817/shotium/actions/runs/49114644047",
+          "uploaded": true,
+          "actions_artifact_id": "16676058564",
+          "actions_artifact_url": "https://github.com/sj817/shotium/actions/runs/49114644047/artifacts/16676058564",
+          "actions_artifact_digest": "50d101bf012669ae23ead88be6a1eb2bc799568164f0219e13872626491177ea"
+        },
+        {
+          "shard": "resilience",
+          "name": "benchmark-evidence-macos-arm64-resilience-49114644047-a1",
+          "sha256": "d934c7069d5285cd839ab9bb8ca5d26f4597e616f799bb229e4ffb1b5f935213",
+          "run_url": "https://github.com/sj817/shotium/actions/runs/49114644047",
+          "uploaded": true,
+          "actions_artifact_id": "16676633691",
+          "actions_artifact_url": "https://github.com/sj817/shotium/actions/runs/49114644047/artifacts/16676633691",
+          "actions_artifact_digest": "a31793d87b9bbef5d0b72e090ff46fe0cdc5d2b488d16ce9b3f9a17b5a223478"
+        },
+        {
+          "shard": "startup",
+          "name": "benchmark-evidence-macos-arm64-startup-49114644047-a1",
+          "sha256": "6f7ff81124798db2a3a5eceb4fc2e67917aa4987f2510640b744613522e1f29e",
+          "run_url": "https://github.com/sj817/shotium/actions/runs/49114644047",
+          "uploaded": true,
+          "actions_artifact_id": "16676673277",
+          "actions_artifact_url": "https://github.com/sj817/shotium/actions/runs/49114644047/artifacts/16676673277",
+          "actions_artifact_digest": "b8650d73e7a5f9c758d6888669fcee004b5213791c7adb81072bf551bee4017c"
+        },
+        {
+          "shard": "throughput",
+          "name": "benchmark-evidence-macos-arm64-throughput-49114644047-a1",
+          "sha256": "0937077a35e21e6b7eb2562749b73ccede96e6d1f3acfde6807981f145166441",
+          "run_url": "https://github.com/sj817/shotium/actions/runs/49114644047",
+          "uploaded": true,
+          "actions_artifact_id": "16676924118",
+          "actions_artifact_url": "https://github.com/sj817/shotium/actions/runs/49114644047/artifacts/16676924118",
+          "actions_artifact_digest": "7ead875c48e2ac68b72346ca42e72632652bad27d3aa3305dfa4b9d9e261d9b1"
+        }
+      ],
+      "artifact": {
+        "kind": "sharded-evidence-index",
+        "sha256": "da0fb316111835e730fa101f14dad1e110e0e88fb7e62517b21286d13b08d5eb",
+        "uploaded": true
+      }
+    }
+  ]
+}

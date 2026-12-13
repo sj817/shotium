@@ -1,0 +1,2372 @@
+[
+  {
+    "shard": "startup",
+    "engine": "shotium",
+    "scenario": "cold",
+    "repeat": 1,
+    "attempt": 1,
+    "concurrency": 1,
+    "status": "pass",
+    "settle": {
+      "stable": true,
+      "launch_ms": 21.786,
+      "dispatch_to_launch_ms": 1812,
+      "measurement_started_epoch_ms": 1797168146126,
+      "measurement_completed_epoch_ms": 1797168146170,
+      "cold_start_to_png_ms": 44,
+      "measurement_wall_time_ms": 44,
+      "determinism": {
+        "compared": 1,
+        "differing": 0
+      },
+      "rss_adjustment": {
+        "method": "subtract-retained-png-output-bytes",
+        "slope_method": "ordinary-least-squares",
+        "slope_minimum_samples": 3,
+        "slope_minimum_span_ms": 1000,
+        "measurement_samples": 1,
+        "measurement_span_ms": 0,
+        "peak_retained_evidence_bytes": 68081
+      },
+      "rss_slope_bytes_per_minute": null
+    },
+    "cleanup": {
+      "force_killed": false,
+      "remaining": [],
+      "leftover_profiles": [],
+      "profile_cleanup_errors": []
+    }
+  },
+  {
+    "shard": "startup",
+    "engine": "shotium",
+    "scenario": "cold",
+    "repeat": 2,
+    "attempt": 1,
+    "concurrency": 1,
+    "status": "pass",
+    "settle": {
+      "stable": true,
+      "launch_ms": 21.595,
+      "dispatch_to_launch_ms": 1635,
+      "measurement_started_epoch_ms": 1797168156315,
+      "measurement_completed_epoch_ms": 1797168156360,
+      "cold_start_to_png_ms": 45,
+      "measurement_wall_time_ms": 45,
+      "determinism": {
+        "compared": 1,
+        "differing": 0
+      },
+      "rss_adjustment": {
+        "method": "subtract-retained-png-output-bytes",
+        "slope_method": "ordinary-least-squares",
+        "slope_minimum_samples": 3,
+        "slope_minimum_span_ms": 1000,
+        "measurement_samples": 2,
+        "measurement_span_ms": 23,
+        "peak_retained_evidence_bytes": 68081
+      },
+      "rss_slope_bytes_per_minute": null
+    },
+    "cleanup": {
+      "force_killed": false,
+      "remaining": [],
+      "leftover_profiles": [],
+      "profile_cleanup_errors": []
+    }
+  },
+  {
+    "shard": "startup",
+    "engine": "shotium",
+    "scenario": "cold",
+    "repeat": 3,
+    "attempt": 1,
+    "concurrency": 1,
+    "status": "pass",
+    "settle": {
+      "stable": true,
+      "launch_ms": 20.894,
+      "dispatch_to_launch_ms": 1619,
+      "measurement_started_epoch_ms": 1797168164816,
+      "measurement_completed_epoch_ms": 1797168164862,
+      "cold_start_to_png_ms": 46,
+      "measurement_wall_time_ms": 46,
+      "determinism": {
+        "compared": 1,
+        "differing": 0
+      },
+      "rss_adjustment": {
+        "method": "subtract-retained-png-output-bytes",
+        "slope_method": "ordinary-least-squares",
+        "slope_minimum_samples": 3,
+        "slope_minimum_span_ms": 1000,
+        "measurement_samples": 1,
+        "measurement_span_ms": 0,
+        "peak_retained_evidence_bytes": 68081
+      },
+      "rss_slope_bytes_per_minute": null
+    },
+    "cleanup": {
+      "force_killed": false,
+      "remaining": [],
+      "leftover_profiles": [],
+      "profile_cleanup_errors": []
+    }
+  },
+  {
+    "shard": "startup",
+    "engine": "shotium",
+    "scenario": "cold",
+    "repeat": 4,
+    "attempt": 1,
+    "concurrency": 1,
+    "status": "pass",
+    "settle": {
+      "stable": true,
+      "launch_ms": 22.67,
+      "dispatch_to_launch_ms": 1616,
+      "measurement_started_epoch_ms": 1797168173361,
+      "measurement_completed_epoch_ms": 1797168173408,
+      "cold_start_to_png_ms": 47,
+      "measurement_wall_time_ms": 47,
+      "determinism": {
+        "compared": 1,
+        "differing": 0
+      },
+      "rss_adjustment": {
+        "method": "subtract-retained-png-output-bytes",
+        "slope_method": "ordinary-least-squares",
+        "slope_minimum_samples": 3,
+        "slope_minimum_span_ms": 1000,
+        "measurement_samples": 2,
+        "measurement_span_ms": 24,
+        "peak_retained_evidence_bytes": 68081
+      },
+      "rss_slope_bytes_per_minute": null
+    },
+    "cleanup": {
+      "force_killed": false,
+      "remaining": [],
+      "leftover_profiles": [],
+      "profile_cleanup_errors": []
+    }
+  },
+  {
+    "shard": "startup",
+    "engine": "shotium",
+    "scenario": "cold",
+    "repeat": 5,
+    "attempt": 1,
+    "concurrency": 1,
+    "status": "pass",
+    "settle": {
+      "stable": true,
+      "launch_ms": 22.879,
+      "dispatch_to_launch_ms": 1605,
+      "measurement_started_epoch_ms": 1797168181791,
+      "measurement_completed_epoch_ms": 1797168181836,
+      "cold_start_to_png_ms": 45,
+      "measurement_wall_time_ms": 45,
+      "determinism": {
+        "compared": 1,
+        "differing": 0
+      },
+      "rss_adjustment": {
+        "method": "subtract-retained-png-output-bytes",
+        "slope_method": "ordinary-least-squares",
+        "slope_minimum_samples": 3,
+        "slope_minimum_span_ms": 1000,
+        "measurement_samples": 1,
+        "measurement_span_ms": 0,
+        "peak_retained_evidence_bytes": 68081
+      },
+      "rss_slope_bytes_per_minute": null
+    },
+    "cleanup": {
+      "force_killed": false,
+      "remaining": [],
+      "leftover_profiles": [],
+      "profile_cleanup_errors": []
+    }
+  },
+  {
+    "shard": "startup",
+    "engine": "shotium",
+    "scenario": "cold",
+    "repeat": 6,
+    "attempt": 1,
+    "concurrency": 1,
+    "status": "pass",
+    "settle": {
+      "stable": true,
+      "launch_ms": 22.215,
+      "dispatch_to_launch_ms": 1591,
+      "measurement_started_epoch_ms": 1797168190226,
+      "measurement_completed_epoch_ms": 1797168190269,
+      "cold_start_to_png_ms": 43,
+      "measurement_wall_time_ms": 43,
+      "determinism": {
+        "compared": 1,
+        "differing": 0
+      },
+      "rss_adjustment": {
+        "method": "subtract-retained-png-output-bytes",
+        "slope_method": "ordinary-least-squares",
+        "slope_minimum_samples": 3,
+        "slope_minimum_span_ms": 1000,
+        "measurement_samples": 1,
+        "measurement_span_ms": 0,
+        "peak_retained_evidence_bytes": 68081
+      },
+      "rss_slope_bytes_per_minute": null
+    },
+    "cleanup": {
+      "force_killed": false,
+      "remaining": [],
+      "leftover_profiles": [],
+      "profile_cleanup_errors": []
+    }
+  },
+  {
+    "shard": "startup",
+    "engine": "shotium",
+    "scenario": "cold",
+    "repeat": 7,
+    "attempt": 1,
+    "concurrency": 1,
+    "status": "pass",
+    "settle": {
+      "stable": true,
+      "launch_ms": 23.642,
+      "dispatch_to_launch_ms": 1641,
+      "measurement_started_epoch_ms": 1797168198780,
+      "measurement_completed_epoch_ms": 1797168198828,
+      "cold_start_to_png_ms": 48,
+      "measurement_wall_time_ms": 48,
+      "determinism": {
+        "compared": 1,
+        "differing": 0
+      },
+      "rss_adjustment": {
+        "method": "subtract-retained-png-output-bytes",
+        "slope_method": "ordinary-least-squares",
+        "slope_minimum_samples": 3,
+        "slope_minimum_span_ms": 1000,
+        "measurement_samples": 1,
+        "measurement_span_ms": 0,
+        "peak_retained_evidence_bytes": 68081
+      },
+      "rss_slope_bytes_per_minute": null
+    },
+    "cleanup": {
+      "force_killed": false,
+      "remaining": [],
+      "leftover_profiles": [],
+      "profile_cleanup_errors": []
+    }
+  },
+  {
+    "shard": "startup",
+    "engine": "shotium",
+    "scenario": "cold-settled",
+    "repeat": 1,
+    "attempt": 1,
+    "concurrency": 1,
+    "status": "pass",
+    "settle": {
+      "stable": true,
+      "launch_ms": 24.209,
+      "dispatch_to_launch_ms": 1635,
+      "warmups": 3,
+      "latency_ms": [
+        21.918,
+        5.498,
+        4.603
+      ],
+      "rss_bytes": [
+        192872448,
+        192872448,
+        192872448
+      ],
+      "latency_cv": 0.9134,
+      "rss_drift": 0,
+      "warmup_latency_stable": false,
+      "warmup_rss_stable": true,
+      "readiness_gate": "fixed-warmups-plus-host-cpu",
+      "system": {
+        "stable": true,
+        "cpu_limit": 61,
+        "samples": [
+          {
+            "at": "2026-12-13T13:23:28.288Z",
+            "cpu_percent": 26.806640625,
+            "available_bytes": 13143195648
+          },
+          {
+            "at": "2026-12-13T13:23:29.714Z",
+            "cpu_percent": 24.11189291230479,
+            "available_bytes": 13163274240
+          },
+          {
+            "at": "2026-12-13T13:23:31.124Z",
+            "cpu_percent": 30.566909543273503,
+            "available_bytes": 13150326784
+          }
+        ]
+      },
+      "measurement_started_epoch_ms": 1797168211124,
+      "measurement_completed_epoch_ms": 1797168211131,
+      "measurement_wall_time_ms": 7.092,
+      "determinism": {
+        "compared": 1,
+        "differing": 0
+      },
+      "rss_adjustment": {
+        "method": "subtract-retained-png-output-bytes",
+        "slope_method": "ordinary-least-squares",
+        "slope_minimum_samples": 3,
+        "slope_minimum_span_ms": 1000,
+        "measurement_samples": 0,
+        "measurement_span_ms": 0,
+        "peak_retained_evidence_bytes": 68081
+      },
+      "rss_slope_bytes_per_minute": null
+    },
+    "cleanup": {
+      "force_killed": false,
+      "remaining": [],
+      "leftover_profiles": [],
+      "profile_cleanup_errors": []
+    }
+  },
+  {
+    "shard": "startup",
+    "engine": "shotium",
+    "scenario": "cold-settled",
+    "repeat": 2,
+    "attempt": 1,
+    "concurrency": 1,
+    "status": "pass",
+    "settle": {
+      "stable": true,
+      "launch_ms": 20.98,
+      "dispatch_to_launch_ms": 1588,
+      "warmups": 3,
+      "latency_ms": [
+        22.048,
+        6.225,
+        4.756
+      ],
+      "rss_bytes": [
+        192135168,
+        192135168,
+        192135168
+      ],
+      "latency_cv": 0.87084,
+      "rss_drift": 0,
+      "warmup_latency_stable": false,
+      "warmup_rss_stable": true,
+      "readiness_gate": "fixed-warmups-plus-host-cpu",
+      "system": {
+        "stable": true,
+        "cpu_limit": 61,
+        "samples": [
+          {
+            "at": "2026-12-13T13:23:41.878Z",
+            "cpu_percent": 28.15,
+            "available_bytes": 13142106112
+          },
+          {
+            "at": "2026-12-13T13:23:43.300Z",
+            "cpu_percent": 23.03904326415758,
+            "available_bytes": 13166407680
+          },
+          {
+            "at": "2026-12-13T13:23:44.725Z",
+            "cpu_percent": 34.52173913043478,
+            "available_bytes": 13148143616
+          }
+        ]
+      },
+      "measurement_started_epoch_ms": 1797168224725,
+      "measurement_completed_epoch_ms": 1797168224732,
+      "measurement_wall_time_ms": 6.82,
+      "determinism": {
+        "compared": 1,
+        "differing": 0
+      },
+      "rss_adjustment": {
+        "method": "subtract-retained-png-output-bytes",
+        "slope_method": "ordinary-least-squares",
+        "slope_minimum_samples": 3,
+        "slope_minimum_span_ms": 1000,
+        "measurement_samples": 0,
+        "measurement_span_ms": 0,
+        "peak_retained_evidence_bytes": 68081
+      },
+      "rss_slope_bytes_per_minute": null
+    },
+    "cleanup": {
+      "force_killed": false,
+      "remaining": [],
+      "leftover_profiles": [],
+      "profile_cleanup_errors": []
+    }
+  },
+  {
+    "shard": "startup",
+    "engine": "shotium",
+    "scenario": "cold-settled",
+    "repeat": 3,
+    "attempt": 1,
+    "concurrency": 1,
+    "status": "pass",
+    "settle": {
+      "stable": true,
+      "launch_ms": 21.808,
+      "dispatch_to_launch_ms": 1553,
+      "warmups": 3,
+      "latency_ms": [
+        20.124,
+        5.945,
+        6.603
+      ],
+      "rss_bytes": [
+        192241664,
+        192241664,
+        192241664
+      ],
+      "latency_cv": 0.73486,
+      "rss_drift": 0,
+      "warmup_latency_stable": false,
+      "warmup_rss_stable": true,
+      "readiness_gate": "fixed-warmups-plus-host-cpu",
+      "system": {
+        "stable": true,
+        "cpu_limit": 61,
+        "samples": [
+          {
+            "at": "2026-12-13T13:23:55.620Z",
+            "cpu_percent": 31.864406779661014,
+            "available_bytes": 13160353792
+          },
+          {
+            "at": "2026-12-13T13:23:57.037Z",
+            "cpu_percent": 23.295750216825674,
+            "available_bytes": 13180997632
+          },
+          {
+            "at": "2026-12-13T13:23:58.467Z",
+            "cpu_percent": 31.257547007072624,
+            "available_bytes": 13176901632
+          }
+        ]
+      },
+      "measurement_started_epoch_ms": 1797168238468,
+      "measurement_completed_epoch_ms": 1797168238475,
+      "measurement_wall_time_ms": 7.053,
+      "determinism": {
+        "compared": 1,
+        "differing": 0
+      },
+      "rss_adjustment": {
+        "method": "subtract-retained-png-output-bytes",
+        "slope_method": "ordinary-least-squares",
+        "slope_minimum_samples": 3,
+        "slope_minimum_span_ms": 1000,
+        "measurement_samples": 0,
+        "measurement_span_ms": 0,
+        "peak_retained_evidence_bytes": 68081
+      },
+      "rss_slope_bytes_per_minute": null
+    },
+    "cleanup": {
+      "force_killed": false,
+      "remaining": [],
+      "leftover_profiles": [],
+      "profile_cleanup_errors": []
+    }
+  },
+  {
+    "shard": "startup",
+    "engine": "shotium",
+    "scenario": "cold-settled",
+    "repeat": 4,
+    "attempt": 1,
+    "concurrency": 1,
+    "status": "pass",
+    "settle": {
+      "stable": true,
+      "launch_ms": 27.203,
+      "dispatch_to_launch_ms": 1632,
+      "warmups": 3,
+      "latency_ms": [
+        24.137,
+        6.757,
+        6.718
+      ],
+      "rss_bytes": [
+        191242240,
+        191242240,
+        191242240
+      ],
+      "latency_cv": 0.80126,
+      "rss_drift": 0,
+      "warmup_latency_stable": false,
+      "warmup_rss_stable": true,
+      "readiness_gate": "fixed-warmups-plus-host-cpu",
+      "system": {
+        "stable": true,
+        "cpu_limit": 61,
+        "samples": [
+          {
+            "at": "2026-12-13T13:24:09.404Z",
+            "cpu_percent": 47.01890450799806,
+            "available_bytes": 13127376896
+          },
+          {
+            "at": "2026-12-13T13:24:10.846Z",
+            "cpu_percent": 40.21962937542896,
+            "available_bytes": 13136650240
+          },
+          {
+            "at": "2026-12-13T13:24:12.313Z",
+            "cpu_percent": 53.08727147292169,
+            "available_bytes": 13098369024
+          }
+        ]
+      },
+      "measurement_started_epoch_ms": 1797168252313,
+      "measurement_completed_epoch_ms": 1797168252320,
+      "measurement_wall_time_ms": 7.09,
+      "determinism": {
+        "compared": 1,
+        "differing": 0
+      },
+      "rss_adjustment": {
+        "method": "subtract-retained-png-output-bytes",
+        "slope_method": "ordinary-least-squares",
+        "slope_minimum_samples": 3,
+        "slope_minimum_span_ms": 1000,
+        "measurement_samples": 0,
+        "measurement_span_ms": 0,
+        "peak_retained_evidence_bytes": 68081
+      },
+      "rss_slope_bytes_per_minute": null
+    },
+    "cleanup": {
+      "force_killed": false,
+      "remaining": [],
+      "leftover_profiles": [],
+      "profile_cleanup_errors": []
+    }
+  },
+  {
+    "shard": "startup",
+    "engine": "shotium",
+    "scenario": "cold-settled",
+    "repeat": 5,
+    "attempt": 1,
+    "concurrency": 1,
+    "status": "noisy",
+    "settle": {
+      "stable": false,
+      "phase": "preflight-system",
+      "system": {
+        "stable": false,
+        "cpu_limit": 61,
+        "samples": [
+          {
+            "at": "2026-12-13T13:24:18.097Z",
+            "cpu_percent": 61.51477832512315,
+            "available_bytes": 12889722880
+          },
+          {
+            "at": "2026-12-13T13:24:19.540Z",
+            "cpu_percent": 36.84303040956231,
+            "available_bytes": 12874772480
+          },
+          {
+            "at": "2026-12-13T13:24:20.968Z",
+            "cpu_percent": 46.12137203166227,
+            "available_bytes": 12855300096
+          },
+          {
+            "at": "2026-12-13T13:24:22.393Z",
+            "cpu_percent": 39.69054242002782,
+            "available_bytes": 13140140032
+          },
+          {
+            "at": "2026-12-13T13:24:23.831Z",
+            "cpu_percent": 21.96623285262047,
+            "available_bytes": 13159538688
+          }
+        ]
+      }
+    },
+    "cleanup": {
+      "force_killed": false,
+      "remaining": []
+    }
+  },
+  {
+    "shard": "startup",
+    "engine": "shotium",
+    "scenario": "cold-settled",
+    "repeat": 5,
+    "attempt": 2,
+    "concurrency": 1,
+    "status": "pass",
+    "settle": {
+      "stable": true,
+      "launch_ms": 22.022,
+      "dispatch_to_launch_ms": 2465,
+      "warmups": 3,
+      "latency_ms": [
+        20.019,
+        7.555,
+        6.134
+      ],
+      "rss_bytes": [
+        186683392,
+        186683392,
+        186683392
+      ],
+      "latency_cv": 0.67991,
+      "rss_drift": 0,
+      "warmup_latency_stable": false,
+      "warmup_rss_stable": true,
+      "readiness_gate": "fixed-warmups-plus-host-cpu",
+      "system": {
+        "stable": true,
+        "cpu_limit": 61,
+        "samples": [
+          {
+            "at": "2026-12-13T13:24:32.229Z",
+            "cpu_percent": 10.495907558979297,
+            "available_bytes": 13029609472
+          },
+          {
+            "at": "2026-12-13T13:24:33.648Z",
+            "cpu_percent": 33.87503149407911,
+            "available_bytes": 12865953792
+          },
+          {
+            "at": "2026-12-13T13:24:35.068Z",
+            "cpu_percent": 45.997884344146684,
+            "available_bytes": 12498694144
+          }
+        ]
+      },
+      "measurement_started_epoch_ms": 1797168275069,
+      "measurement_completed_epoch_ms": 1797168275076,
+      "measurement_wall_time_ms": 7.043,
+      "determinism": {
+        "compared": 1,
+        "differing": 0
+      },
+      "rss_adjustment": {
+        "method": "subtract-retained-png-output-bytes",
+        "slope_method": "ordinary-least-squares",
+        "slope_minimum_samples": 3,
+        "slope_minimum_span_ms": 1000,
+        "measurement_samples": 0,
+        "measurement_span_ms": 0,
+        "peak_retained_evidence_bytes": 68081
+      },
+      "rss_slope_bytes_per_minute": null
+    },
+    "cleanup": {
+      "force_killed": false,
+      "remaining": [],
+      "leftover_profiles": [],
+      "profile_cleanup_errors": []
+    }
+  },
+  {
+    "shard": "startup",
+    "engine": "shotium",
+    "scenario": "cold-settled",
+    "repeat": 6,
+    "attempt": 1,
+    "concurrency": 1,
+    "status": "pass",
+    "settle": {
+      "stable": true,
+      "launch_ms": 23.158,
+      "dispatch_to_launch_ms": 1628,
+      "warmups": 3,
+      "latency_ms": [
+        26.945,
+        5.832,
+        4.814
+      ],
+      "rss_bytes": [
+        191401984,
+        191401984,
+        191401984
+      ],
+      "latency_cv": 0.99709,
+      "rss_drift": 0,
+      "warmup_latency_stable": false,
+      "warmup_rss_stable": true,
+      "readiness_gate": "fixed-warmups-plus-host-cpu",
+      "system": {
+        "stable": true,
+        "cpu_limit": 61,
+        "samples": [
+          {
+            "at": "2026-12-13T13:24:46.023Z",
+            "cpu_percent": 26.623376623376622,
+            "available_bytes": 13196832768
+          },
+          {
+            "at": "2026-12-13T13:24:47.434Z",
+            "cpu_percent": 24.24922333448395,
+            "available_bytes": 13224374272
+          },
+          {
+            "at": "2026-12-13T13:24:48.853Z",
+            "cpu_percent": 32.417582417582416,
+            "available_bytes": 13201477632
+          }
+        ]
+      },
+      "measurement_started_epoch_ms": 1797168288853,
+      "measurement_completed_epoch_ms": 1797168288860,
+      "measurement_wall_time_ms": 7.065,
+      "determinism": {
+        "compared": 1,
+        "differing": 0
+      },
+      "rss_adjustment": {
+        "method": "subtract-retained-png-output-bytes",
+        "slope_method": "ordinary-least-squares",
+        "slope_minimum_samples": 3,
+        "slope_minimum_span_ms": 1000,
+        "measurement_samples": 0,
+        "measurement_span_ms": 0,
+        "peak_retained_evidence_bytes": 68081
+      },
+      "rss_slope_bytes_per_minute": null
+    },
+    "cleanup": {
+      "force_killed": false,
+      "remaining": [],
+      "leftover_profiles": [],
+      "profile_cleanup_errors": []
+    }
+  },
+  {
+    "shard": "startup",
+    "engine": "shotium",
+    "scenario": "cold-settled",
+    "repeat": 7,
+    "attempt": 1,
+    "concurrency": 1,
+    "status": "pass",
+    "settle": {
+      "stable": true,
+      "launch_ms": 25.063,
+      "dispatch_to_launch_ms": 1628,
+      "warmups": 3,
+      "latency_ms": [
+        24.084,
+        7.454,
+        6.217
+      ],
+      "rss_bytes": [
+        187363328,
+        187363328,
+        187363328
+      ],
+      "latency_cv": 0.79282,
+      "rss_drift": 0,
+      "warmup_latency_stable": false,
+      "warmup_rss_stable": true,
+      "readiness_gate": "fixed-warmups-plus-host-cpu",
+      "system": {
+        "stable": true,
+        "cpu_limit": 61,
+        "samples": [
+          {
+            "at": "2026-12-13T13:24:59.865Z",
+            "cpu_percent": 33.38178294573643,
+            "available_bytes": 13199032320
+          },
+          {
+            "at": "2026-12-13T13:25:01.295Z",
+            "cpu_percent": 23.14862765406525,
+            "available_bytes": 13220294656
+          },
+          {
+            "at": "2026-12-13T13:25:02.737Z",
+            "cpu_percent": 37.940003468007625,
+            "available_bytes": 13193510912
+          }
+        ]
+      },
+      "measurement_started_epoch_ms": 1797168302738,
+      "measurement_completed_epoch_ms": 1797168302744,
+      "measurement_wall_time_ms": 6.874,
+      "determinism": {
+        "compared": 1,
+        "differing": 0
+      },
+      "rss_adjustment": {
+        "method": "subtract-retained-png-output-bytes",
+        "slope_method": "ordinary-least-squares",
+        "slope_minimum_samples": 3,
+        "slope_minimum_span_ms": 1000,
+        "measurement_samples": 0,
+        "measurement_span_ms": 0,
+        "peak_retained_evidence_bytes": 68081
+      },
+      "rss_slope_bytes_per_minute": null
+    },
+    "cleanup": {
+      "force_killed": false,
+      "remaining": [],
+      "leftover_profiles": [],
+      "profile_cleanup_errors": []
+    }
+  },
+  {
+    "shard": "startup",
+    "engine": "shotium",
+    "scenario": "lifecycle",
+    "repeat": 1,
+    "attempt": 1,
+    "concurrency": 1,
+    "status": "pass",
+    "settle": {
+      "stable": true,
+      "cycles": 4,
+      "measurement_started_epoch_ms": 1797168312784,
+      "measurement_completed_epoch_ms": 1797168322319,
+      "measurement_wall_time_ms": 306.871,
+      "determinism": {
+        "compared": 4,
+        "differing": 0
+      },
+      "rss_adjustment": {
+        "method": "subtract-retained-png-output-bytes",
+        "slope_method": "ordinary-least-squares",
+        "slope_minimum_samples": 3,
+        "slope_minimum_span_ms": 1000,
+        "measurement_samples": 10,
+        "measurement_span_ms": 8326,
+        "peak_retained_evidence_bytes": 0
+      },
+      "rss_slope_bytes_per_minute": 2304876941.04
+    },
+    "cleanup": {
+      "force_killed": false,
+      "remaining": [],
+      "leftover_profiles": [],
+      "profile_cleanup_errors": []
+    }
+  },
+  {
+    "shard": "startup",
+    "engine": "shotium",
+    "scenario": "lifecycle",
+    "repeat": 2,
+    "attempt": 1,
+    "concurrency": 1,
+    "status": "pass",
+    "settle": {
+      "stable": true,
+      "cycles": 4,
+      "measurement_started_epoch_ms": 1797168329741,
+      "measurement_completed_epoch_ms": 1797168339122,
+      "measurement_wall_time_ms": 300.32,
+      "determinism": {
+        "compared": 4,
+        "differing": 0
+      },
+      "rss_adjustment": {
+        "method": "subtract-retained-png-output-bytes",
+        "slope_method": "ordinary-least-squares",
+        "slope_minimum_samples": 3,
+        "slope_minimum_span_ms": 1000,
+        "measurement_samples": 9,
+        "measurement_span_ms": 6464,
+        "peak_retained_evidence_bytes": 0
+      },
+      "rss_slope_bytes_per_minute": 1035061996.013
+    },
+    "cleanup": {
+      "force_killed": false,
+      "remaining": [],
+      "leftover_profiles": [],
+      "profile_cleanup_errors": []
+    }
+  },
+  {
+    "shard": "startup",
+    "engine": "shotium",
+    "scenario": "lifecycle",
+    "repeat": 3,
+    "attempt": 1,
+    "concurrency": 1,
+    "status": "pass",
+    "settle": {
+      "stable": true,
+      "cycles": 4,
+      "measurement_started_epoch_ms": 1797168347592,
+      "measurement_completed_epoch_ms": 1797168356088,
+      "measurement_wall_time_ms": 264.937,
+      "determinism": {
+        "compared": 4,
+        "differing": 0
+      },
+      "rss_adjustment": {
+        "method": "subtract-retained-png-output-bytes",
+        "slope_method": "ordinary-least-squares",
+        "slope_minimum_samples": 3,
+        "slope_minimum_span_ms": 1000,
+        "measurement_samples": 9,
+        "measurement_span_ms": 6288,
+        "peak_retained_evidence_bytes": 0
+      },
+      "rss_slope_bytes_per_minute": 908072953.464
+    },
+    "cleanup": {
+      "force_killed": false,
+      "remaining": [],
+      "leftover_profiles": [],
+      "profile_cleanup_errors": []
+    }
+  },
+  {
+    "shard": "startup",
+    "engine": "shotium",
+    "scenario": "lifecycle",
+    "repeat": 4,
+    "attempt": 1,
+    "concurrency": 1,
+    "status": "pass",
+    "settle": {
+      "stable": true,
+      "cycles": 4,
+      "measurement_started_epoch_ms": 1797168362407,
+      "measurement_completed_epoch_ms": 1797168371933,
+      "measurement_wall_time_ms": 275.723,
+      "determinism": {
+        "compared": 4,
+        "differing": 0
+      },
+      "rss_adjustment": {
+        "method": "subtract-retained-png-output-bytes",
+        "slope_method": "ordinary-least-squares",
+        "slope_minimum_samples": 3,
+        "slope_minimum_span_ms": 1000,
+        "measurement_samples": 9,
+        "measurement_span_ms": 8269,
+        "peak_retained_evidence_bytes": 0
+      },
+      "rss_slope_bytes_per_minute": 2117938657.038
+    },
+    "cleanup": {
+      "force_killed": false,
+      "remaining": [],
+      "leftover_profiles": [],
+      "profile_cleanup_errors": []
+    }
+  },
+  {
+    "shard": "startup",
+    "engine": "shotium",
+    "scenario": "lifecycle",
+    "repeat": 5,
+    "attempt": 1,
+    "concurrency": 1,
+    "status": "pass",
+    "settle": {
+      "stable": true,
+      "cycles": 4,
+      "measurement_started_epoch_ms": 1797168379716,
+      "measurement_completed_epoch_ms": 1797168388324,
+      "measurement_wall_time_ms": 271.904,
+      "determinism": {
+        "compared": 4,
+        "differing": 0
+      },
+      "rss_adjustment": {
+        "method": "subtract-retained-png-output-bytes",
+        "slope_method": "ordinary-least-squares",
+        "slope_minimum_samples": 3,
+        "slope_minimum_span_ms": 1000,
+        "measurement_samples": 9,
+        "measurement_span_ms": 6218,
+        "peak_retained_evidence_bytes": 0
+      },
+      "rss_slope_bytes_per_minute": 1083238594.549
+    },
+    "cleanup": {
+      "force_killed": false,
+      "remaining": [],
+      "leftover_profiles": [],
+      "profile_cleanup_errors": []
+    }
+  },
+  {
+    "shard": "throughput",
+    "engine": "shotium",
+    "scenario": "warm",
+    "repeat": 1,
+    "attempt": 1,
+    "concurrency": 1,
+    "status": "pass",
+    "settle": {
+      "stable": true,
+      "launch_ms": 22.547,
+      "dispatch_to_launch_ms": 1706,
+      "warmups": 3,
+      "latency_ms": [
+        20.782,
+        6.13,
+        6.182
+      ],
+      "rss_bytes": [
+        214568960,
+        214568960,
+        214568960
+      ],
+      "latency_cv": 0.76549,
+      "rss_drift": 0,
+      "warmup_latency_stable": false,
+      "warmup_rss_stable": true,
+      "readiness_gate": "fixed-warmups-plus-host-cpu",
+      "system": {
+        "stable": true,
+        "cpu_limit": 74,
+        "samples": [
+          {
+            "at": "2026-12-13T13:22:53.759Z",
+            "cpu_percent": 25.75,
+            "available_bytes": 12844343296
+          },
+          {
+            "at": "2026-12-13T13:22:55.195Z",
+            "cpu_percent": 26.643478260869564,
+            "available_bytes": 12864307200
+          },
+          {
+            "at": "2026-12-13T13:22:56.687Z",
+            "cpu_percent": 37.07401032702238,
+            "available_bytes": 13072875520
+          }
+        ]
+      },
+      "measurement_started_epoch_ms": 1797168176687,
+      "measurement_completed_epoch_ms": 1797168176710,
+      "tinybench": {
+        "aborted": false,
+        "critical": 3.182446305284264,
+        "df": 3,
+        "hz": 201.40170186054354,
+        "latency": {
+          "aad": 1.1557500000000118,
+          "critical": 3.182446305284264,
+          "df": 3,
+          "mad": 0.6437499999997272,
+          "max": 7.5943999999999505,
+          "mean": 5.282899999999927,
+          "min": 3.933600000000297,
+          "moe": 2.594910810556148,
+          "p50": 4.80179999999973,
+          "p75": 5.814424999999801,
+          "p99": 7.523200999999943,
+          "p995": 7.558800499999947,
+          "p999": 7.5872800999999495,
+          "rme": 49.11905980723058,
+          "samples": [
+            3.933600000000297,
+            4.382499999999709,
+            5.221099999999751,
+            7.5943999999999505
+          ],
+          "sd": 1.630764865535957,
+          "sem": 0.8153824327679785,
+          "variance": 2.6593940466665082
+        },
+        "max": 7.5943999999999505,
+        "mean": 5.282899999999927,
+        "min": 3.933600000000297,
+        "moe": 2.594910810556148,
+        "p75": 5.814424999999801,
+        "p99": 7.523200999999943,
+        "p995": 7.558800499999947,
+        "p999": 7.5872800999999495,
+        "period": 5.282899999999927,
+        "rme": 49.11905980723058,
+        "runtime": "node",
+        "runtimeVersion": "24.23.0",
+        "samples": [
+          3.933600000000297,
+          4.382499999999709,
+          5.221099999999751,
+          7.5943999999999505
+        ],
+        "sd": 1.630764865535957,
+        "sem": 0.8153824327679785,
+        "throughput": {
+          "aad": 39.7984557819908,
+          "critical": 3.182446305284264,
+          "df": 3,
+          "mad": 31.344766244659397,
+          "max": 254.2200528777518,
+          "mean": 201.40170186054354,
+          "min": 131.6759717686725,
+          "moe": 84.52968777946839,
+          "p50": 209.85539139787497,
+          "p75": 234.69021002492565,
+          "p99": 253.43885916363877,
+          "p995": 253.8294560206953,
+          "p999": 254.1419335063405,
+          "rme": 41.970691905075974,
+          "samples": [
+            131.6759717686725,
+            191.53052038843302,
+            228.18026240731692,
+            254.2200528777518
+          ],
+          "sd": 53.122459687135546,
+          "sem": 26.561229843567773,
+          "variance": 2821.995723211341
+        },
+        "totalTime": 21.131599999999708,
+        "variance": 2.6593940466665082
+      },
+      "measurement_wall_time_ms": 22.821,
+      "determinism": {
+        "compared": 4,
+        "differing": 0
+      },
+      "rss_adjustment": {
+        "method": "subtract-retained-png-output-bytes",
+        "slope_method": "ordinary-least-squares",
+        "slope_minimum_samples": 3,
+        "slope_minimum_span_ms": 1000,
+        "measurement_samples": 0,
+        "measurement_span_ms": 0,
+        "peak_retained_evidence_bytes": 272324
+      },
+      "rss_slope_bytes_per_minute": null
+    },
+    "cleanup": {
+      "force_killed": false,
+      "remaining": [],
+      "leftover_profiles": [],
+      "profile_cleanup_errors": []
+    }
+  },
+  {
+    "shard": "throughput",
+    "engine": "shotium",
+    "scenario": "warm",
+    "repeat": 2,
+    "attempt": 1,
+    "concurrency": 1,
+    "status": "pass",
+    "settle": {
+      "stable": true,
+      "launch_ms": 25.79,
+      "dispatch_to_launch_ms": 1710,
+      "warmups": 3,
+      "latency_ms": [
+        44.122,
+        9.811,
+        12.489
+      ],
+      "rss_bytes": [
+        192327680,
+        192327680,
+        192327680
+      ],
+      "latency_cv": 0.86192,
+      "rss_drift": 0,
+      "warmup_latency_stable": false,
+      "warmup_rss_stable": true,
+      "readiness_gate": "fixed-warmups-plus-host-cpu",
+      "system": {
+        "stable": true,
+        "cpu_limit": 74,
+        "samples": [
+          {
+            "at": "2026-12-13T13:23:08.113Z",
+            "cpu_percent": 60.199999999999996,
+            "available_bytes": 13108432896
+          },
+          {
+            "at": "2026-12-13T13:23:09.538Z",
+            "cpu_percent": 50.26945099360054,
+            "available_bytes": 13140238336
+          },
+          {
+            "at": "2026-12-13T13:23:11.039Z",
+            "cpu_percent": 51.63502109704642,
+            "available_bytes": 13140058112
+          }
+        ]
+      },
+      "measurement_started_epoch_ms": 1797168191040,
+      "measurement_completed_epoch_ms": 1797168191068,
+      "tinybench": {
+        "aborted": false,
+        "critical": 3.182446305284264,
+        "df": 3,
+        "hz": 158.71964641302156,
+        "latency": {
+          "aad": 1.4021500000001197,
+          "critical": 3.182446305284264,
+          "df": 3,
+          "mad": 0.9621500000002925,
+          "max": 9.012899999999718,
+          "mean": 6.63514999999984,
+          "min": 5.137399999999616,
+          "moe": 2.8739046559276322,
+          "p50": 6.195150000000012,
+          "p75": 7.54950000000008,
+          "p99": 8.954363999999732,
+          "p995": 8.983631999999725,
+          "p999": 9.00704639999972,
+          "rme": 43.3133336236212,
+          "samples": [
+            5.137399999999616,
+            5.328599999999824,
+            7.061700000000201,
+            9.012899999999718
+          ],
+          "sd": 1.8060978129658831,
+          "sem": 0.9030489064829416,
+          "variance": 3.2619893100001462
+        },
+        "max": 9.012899999999718,
+        "mean": 6.63514999999984,
+        "min": 5.137399999999616,
+        "moe": 2.8739046559276322,
+        "p75": 7.54950000000008,
+        "p99": 8.954363999999732,
+        "p995": 8.983631999999725,
+        "p999": 9.00704639999972,
+        "period": 6.63514999999984,
+        "rme": 43.3133336236212,
+        "runtime": "node",
+        "runtimeVersion": "24.23.0",
+        "samples": [
+          5.137399999999616,
+          5.328599999999824,
+          7.061700000000201,
+          9.012899999999718
+        ],
+        "sd": 1.8060978129658831,
+        "sem": 0.9030489064829416,
+        "throughput": {
+          "aad": 32.439126007127435,
+          "critical": 3.182446305284264,
+          "df": 3,
+          "mad": 26.521014879254295,
+          "max": 194.6509907735576,
+          "mean": 158.71964641302156,
+          "min": 110.95207979673927,
+          "moe": 63.00587970972125,
+          "p50": 164.6377575408947,
+          "p75": 189.4126632434447,
+          "p99": 194.44145767235307,
+          "p995": 194.54622422295535,
+          "p999": 194.63003746343713,
+          "rme": 39.696333209920866,
+          "samples": [
+            110.95207979673927,
+            141.608961015049,
+            187.66655406674042,
+            194.6509907735576
+          ],
+          "sd": 39.59587918583494,
+          "sem": 19.79793959291747,
+          "variance": 1567.8336484992367
+        },
+        "totalTime": 26.54059999999936,
+        "variance": 3.2619893100001462
+      },
+      "measurement_wall_time_ms": 28.041,
+      "determinism": {
+        "compared": 4,
+        "differing": 0
+      },
+      "rss_adjustment": {
+        "method": "subtract-retained-png-output-bytes",
+        "slope_method": "ordinary-least-squares",
+        "slope_minimum_samples": 3,
+        "slope_minimum_span_ms": 1000,
+        "measurement_samples": 0,
+        "measurement_span_ms": 0,
+        "peak_retained_evidence_bytes": 272324
+      },
+      "rss_slope_bytes_per_minute": null
+    },
+    "cleanup": {
+      "force_killed": false,
+      "remaining": [],
+      "leftover_profiles": [],
+      "profile_cleanup_errors": []
+    }
+  },
+  {
+    "shard": "throughput",
+    "engine": "shotium",
+    "scenario": "warm",
+    "repeat": 3,
+    "attempt": 1,
+    "concurrency": 1,
+    "status": "pass",
+    "settle": {
+      "stable": true,
+      "launch_ms": 26.689,
+      "dispatch_to_launch_ms": 1650,
+      "warmups": 3,
+      "latency_ms": [
+        22.041,
+        5.949,
+        5.035
+      ],
+      "rss_bytes": [
+        191516672,
+        191516672,
+        191516672
+      ],
+      "latency_cv": 0.86893,
+      "rss_drift": 0,
+      "warmup_latency_stable": false,
+      "warmup_rss_stable": true,
+      "readiness_gate": "fixed-warmups-plus-host-cpu",
+      "system": {
+        "stable": true,
+        "cpu_limit": 74,
+        "samples": [
+          {
+            "at": "2026-12-13T13:23:22.193Z",
+            "cpu_percent": 24.939349830179523,
+            "available_bytes": 13138993152
+          },
+          {
+            "at": "2026-12-13T13:23:23.631Z",
+            "cpu_percent": 23.663602315287708,
+            "available_bytes": 13163151360
+          },
+          {
+            "at": "2026-12-13T13:23:25.058Z",
+            "cpu_percent": 32.96413502109704,
+            "available_bytes": 13133557760
+          }
+        ]
+      },
+      "measurement_started_epoch_ms": 1797168205058,
+      "measurement_completed_epoch_ms": 1797168205080,
+      "tinybench": {
+        "aborted": false,
+        "critical": 3.182446305284264,
+        "df": 3,
+        "hz": 209.61853567344087,
+        "latency": {
+          "aad": 1.0635249999997995,
+          "critical": 3.182446305284264,
+          "df": 3,
+          "mad": 0.6053499999998166,
+          "max": 7.15309999999954,
+          "mean": 5.052774999999883,
+          "min": 3.868800000000192,
+          "moe": 2.378557790246078,
+          "p50": 4.5945999999999,
+          "p75": 5.597899999999754,
+          "p99": 7.090891999999548,
+          "p995": 7.121995999999545,
+          "p999": 7.146879199999541,
+          "rme": 47.0742867087122,
+          "samples": [
+            3.868800000000192,
+            4.109699999999975,
+            5.079499999999825,
+            7.15309999999954
+          ],
+          "sd": 1.494798379659461,
+          "sem": 0.7473991898297305,
+          "variance": 2.23442219583255
+        },
+        "max": 7.15309999999954,
+        "mean": 5.052774999999883,
+        "min": 3.868800000000192,
+        "moe": 2.378557790246078,
+        "p75": 5.597899999999754,
+        "p99": 7.090891999999548,
+        "p995": 7.121995999999545,
+        "p999": 7.146879199999541,
+        "period": 5.052774999999883,
+        "rme": 47.0742867087122,
+        "runtime": "node",
+        "runtimeVersion": "24.23.0",
+        "samples": [
+          3.868800000000192,
+          4.109699999999975,
+          5.079499999999825,
+          7.15309999999954
+        ],
+        "sd": 1.494798379659461,
+        "sem": 0.7473991898297305,
+        "throughput": {
+          "aad": 41.283886611275825,
+          "critical": 3.182446305284264,
+          "df": 3,
+          "mad": 30.804155205994704,
+          "max": 258.47808105871337,
+          "mean": 209.61853567344087,
+          "min": 139.79952747760612,
+          "moe": 85.00133130399921,
+          "p50": 220.098267078722,
+          "p75": 247.11459289771835,
+          "p99": 258.02354153227355,
+          "p995": 258.25081129549346,
+          "p999": 258.4326271060694,
+          "rme": 40.550484255085394,
+          "samples": [
+            139.79952747760612,
+            196.86977064672396,
+            243.32676351072,
+            258.47808105871337
+          ],
+          "sd": 53.41886281811543,
+          "sem": 26.709431409057714,
+          "variance": 2853.574904780635
+        },
+        "totalTime": 20.211099999999533,
+        "variance": 2.23442219583255
+      },
+      "measurement_wall_time_ms": 21.763,
+      "determinism": {
+        "compared": 4,
+        "differing": 0
+      },
+      "rss_adjustment": {
+        "method": "subtract-retained-png-output-bytes",
+        "slope_method": "ordinary-least-squares",
+        "slope_minimum_samples": 3,
+        "slope_minimum_span_ms": 1000,
+        "measurement_samples": 0,
+        "measurement_span_ms": 0,
+        "peak_retained_evidence_bytes": 272324
+      },
+      "rss_slope_bytes_per_minute": null
+    },
+    "cleanup": {
+      "force_killed": false,
+      "remaining": [],
+      "leftover_profiles": [],
+      "profile_cleanup_errors": []
+    }
+  },
+  {
+    "shard": "throughput",
+    "engine": "shotium",
+    "scenario": "warm",
+    "repeat": 4,
+    "attempt": 1,
+    "concurrency": 1,
+    "status": "pass",
+    "settle": {
+      "stable": true,
+      "launch_ms": 25.902,
+      "dispatch_to_launch_ms": 1789,
+      "warmups": 3,
+      "latency_ms": [
+        26.462,
+        6.056,
+        5.671
+      ],
+      "rss_bytes": [
+        192196608,
+        192196608,
+        192196608
+      ],
+      "latency_cv": 0.93436,
+      "rss_drift": 0,
+      "warmup_latency_stable": false,
+      "warmup_rss_stable": true,
+      "readiness_gate": "fixed-warmups-plus-host-cpu",
+      "system": {
+        "stable": true,
+        "cpu_limit": 74,
+        "samples": [
+          {
+            "at": "2026-12-13T13:23:36.395Z",
+            "cpu_percent": 48.449999999999996,
+            "available_bytes": 13143535616
+          },
+          {
+            "at": "2026-12-13T13:23:37.828Z",
+            "cpu_percent": 50.24736147757256,
+            "available_bytes": 13172109312
+          },
+          {
+            "at": "2026-12-13T13:23:39.332Z",
+            "cpu_percent": 51.88370892826424,
+            "available_bytes": 13169668096
+          }
+        ]
+      },
+      "measurement_started_epoch_ms": 1797168219333,
+      "measurement_completed_epoch_ms": 1797168219356,
+      "tinybench": {
+        "aborted": false,
+        "critical": 3.182446305284264,
+        "df": 3,
+        "hz": 193.34167484686947,
+        "latency": {
+          "aad": 1.2947999999996682,
+          "critical": 3.182446305284264,
+          "df": 3,
+          "mad": 0.8669999999997344,
+          "max": 7.780899999999747,
+          "mean": 5.518900000000031,
+          "min": 4.112500000000182,
+          "moe": 2.69443293198392,
+          "p50": 5.091100000000097,
+          "p75": 6.330099999999675,
+          "p99": 7.722867999999743,
+          "p995": 7.751883999999745,
+          "p999": 7.775096799999746,
+          "rme": 48.821919802567635,
+          "samples": [
+            4.112500000000182,
+            4.335700000000543,
+            5.846499999999651,
+            7.780899999999747
+          ],
+          "sd": 1.6933092806687569,
+          "sem": 0.8466546403343784,
+          "variance": 2.867296319998943
+        },
+        "max": 7.780899999999747,
+        "mean": 5.518900000000031,
+        "min": 4.112500000000182,
+        "moe": 2.69443293198392,
+        "p75": 6.330099999999675,
+        "p99": 7.722867999999743,
+        "p995": 7.751883999999745,
+        "p999": 7.775096799999746,
+        "period": 5.518900000000031,
+        "rme": 48.821919802567635,
+        "runtime": "node",
+        "runtimeVersion": "24.23.0",
+        "samples": [
+          4.112500000000182,
+          4.335700000000543,
+          5.846499999999651,
+          7.780899999999747
+        ],
+        "sd": 1.6933092806687569,
+        "sem": 0.8466546403343784,
+        "throughput": {
+          "aad": 43.56050429730922,
+          "critical": 3.182446305284264,
+          "df": 3,
+          "mad": 36.05929508132179,
+          "max": 243.16109422491326,
+          "mean": 193.34167484686947,
+          "min": 128.51983703685082,
+          "moe": 85.05980456123673,
+          "p50": 200.8428840628569,
+          "p75": 233.77272160381142,
+          "p99": 242.78555932006918,
+          "p995": 242.97332677249122,
+          "p999": 243.12354073442884,
+          "rme": 43.99455245673538,
+          "samples": [
+            128.51983703685082,
+            171.0425040622697,
+            230.64326406344415,
+            243.16109422491326
+          ],
+          "sd": 53.45561018264468,
+          "sem": 26.72780509132234,
+          "variance": 2857.502259998866
+        },
+        "totalTime": 22.075600000000122,
+        "variance": 2.867296319998943
+      },
+      "measurement_wall_time_ms": 23.539,
+      "determinism": {
+        "compared": 4,
+        "differing": 0
+      },
+      "rss_adjustment": {
+        "method": "subtract-retained-png-output-bytes",
+        "slope_method": "ordinary-least-squares",
+        "slope_minimum_samples": 3,
+        "slope_minimum_span_ms": 1000,
+        "measurement_samples": 0,
+        "measurement_span_ms": 0,
+        "peak_retained_evidence_bytes": 272324
+      },
+      "rss_slope_bytes_per_minute": null
+    },
+    "cleanup": {
+      "force_killed": false,
+      "remaining": [],
+      "leftover_profiles": [],
+      "profile_cleanup_errors": []
+    }
+  },
+  {
+    "shard": "throughput",
+    "engine": "shotium",
+    "scenario": "warm",
+    "repeat": 5,
+    "attempt": 1,
+    "concurrency": 1,
+    "status": "pass",
+    "settle": {
+      "stable": true,
+      "launch_ms": 22.046,
+      "dispatch_to_launch_ms": 1592,
+      "warmups": 3,
+      "latency_ms": [
+        20.874,
+        7.602,
+        5.638
+      ],
+      "rss_bytes": [
+        192507904,
+        192507904,
+        192507904
+      ],
+      "latency_cv": 0.72884,
+      "rss_drift": 0,
+      "warmup_latency_stable": false,
+      "warmup_rss_stable": true,
+      "readiness_gate": "fixed-warmups-plus-host-cpu",
+      "system": {
+        "stable": true,
+        "cpu_limit": 74,
+        "samples": [
+          {
+            "at": "2026-12-13T13:23:50.483Z",
+            "cpu_percent": 28.772440562833573,
+            "available_bytes": 13151813632
+          },
+          {
+            "at": "2026-12-13T13:23:51.893Z",
+            "cpu_percent": 21.7663421418637,
+            "available_bytes": 13177278464
+          },
+          {
+            "at": "2026-12-13T13:23:53.318Z",
+            "cpu_percent": 31.662222222222226,
+            "available_bytes": 13145878528
+          }
+        ]
+      },
+      "measurement_started_epoch_ms": 1797168233318,
+      "measurement_completed_epoch_ms": 1797168233340,
+      "tinybench": {
+        "aborted": false,
+        "critical": 3.182446305284264,
+        "df": 3,
+        "hz": 209.70340660255985,
+        "latency": {
+          "aad": 1.0584249999999429,
+          "critical": 3.182446305284264,
+          "df": 3,
+          "mad": 0.6266500000001543,
+          "max": 7.05869999999959,
+          "mean": 5.040424999999914,
+          "min": 3.885699999999815,
+          "moe": 2.3136160925015394,
+          "p50": 4.608650000000125,
+          "p75": 5.61892499999999,
+          "p99": 7.001108999999605,
+          "p995": 7.029904499999597,
+          "p999": 7.052940899999591,
+          "rme": 45.90121056263269,
+          "samples": [
+            3.885699999999815,
+            4.078300000000127,
+            5.139000000000124,
+            7.05869999999959
+          ],
+          "sd": 1.4539859407273685,
+          "sem": 0.7269929703636843,
+          "variance": 2.1140751158328506
+        },
+        "max": 7.05869999999959,
+        "mean": 5.040424999999914,
+        "min": 3.885699999999815,
+        "moe": 2.3136160925015394,
+        "p75": 5.61892499999999,
+        "p99": 7.001108999999605,
+        "p995": 7.029904499999597,
+        "p999": 7.052940899999591,
+        "period": 5.040424999999914,
+        "rme": 45.90121056263269,
+        "runtime": "node",
+        "runtimeVersion": "24.23.0",
+        "samples": [
+          3.885699999999815,
+          4.078300000000127,
+          5.139000000000124,
+          7.05869999999959
+        ],
+        "sd": 1.4539859407273685,
+        "sem": 0.7269929703636843,
+        "throughput": {
+          "aad": 41.57364004676302,
+          "critical": 3.182446305284264,
+          "df": 3,
+          "mad": 31.381750047807216,
+          "max": 257.35388733048035,
+          "mean": 209.70340660255985,
+          "min": 141.66914587672775,
+          "moe": 84.13772074531765,
+          "p50": 219.89529660151567,
+          "p75": 248.23862630874413,
+          "p99": 256.9892768896109,
+          "p995": 257.1715821100456,
+          "p999": 257.3174262863934,
+          "rme": 40.12224794458374,
+          "samples": [
+            141.66914587672775,
+            194.59038723486591,
+            245.2002059681654,
+            257.35388733048035
+          ],
+          "sd": 52.8761290367174,
+          "sem": 26.4380645183587,
+          "variance": 2795.885021907589
+        },
+        "totalTime": 20.161699999999655,
+        "variance": 2.1140751158328506
+      },
+      "measurement_wall_time_ms": 21.726,
+      "determinism": {
+        "compared": 4,
+        "differing": 0
+      },
+      "rss_adjustment": {
+        "method": "subtract-retained-png-output-bytes",
+        "slope_method": "ordinary-least-squares",
+        "slope_minimum_samples": 3,
+        "slope_minimum_span_ms": 1000,
+        "measurement_samples": 0,
+        "measurement_span_ms": 0,
+        "peak_retained_evidence_bytes": 272324
+      },
+      "rss_slope_bytes_per_minute": null
+    },
+    "cleanup": {
+      "force_killed": false,
+      "remaining": [],
+      "leftover_profiles": [],
+      "profile_cleanup_errors": []
+    }
+  },
+  {
+    "shard": "throughput",
+    "engine": "shotium",
+    "scenario": "batch",
+    "repeat": 1,
+    "attempt": 1,
+    "concurrency": 1,
+    "status": "pass",
+    "settle": {
+      "stable": true,
+      "launch_ms": 32.808,
+      "dispatch_to_launch_ms": 1777,
+      "warmups": 3,
+      "latency_ms": [
+        21.957,
+        6.532,
+        4.937
+      ],
+      "rss_bytes": [
+        192307200,
+        192307200,
+        192307200
+      ],
+      "latency_cv": 0.84365,
+      "rss_drift": 0,
+      "warmup_latency_stable": false,
+      "warmup_rss_stable": true,
+      "readiness_gate": "fixed-warmups-plus-host-cpu",
+      "system": {
+        "stable": true,
+        "cpu_limit": 74,
+        "samples": [
+          {
+            "at": "2026-12-13T13:24:04.646Z",
+            "cpu_percent": 56.03490063015026,
+            "available_bytes": 13149085696
+          },
+          {
+            "at": "2026-12-13T13:24:06.083Z",
+            "cpu_percent": 49.47491248541424,
+            "available_bytes": 13197553664
+          },
+          {
+            "at": "2026-12-13T13:24:07.591Z",
+            "cpu_percent": 55.165217391304346,
+            "available_bytes": 13193400320
+          }
+        ]
+      },
+      "measurement_started_epoch_ms": 1797168247591,
+      "measurement_completed_epoch_ms": 1797168251268,
+      "measurement_wall_time_ms": 3676.623,
+      "determinism": {
+        "compared": 98,
+        "differing": 0
+      },
+      "rss_adjustment": {
+        "method": "subtract-retained-png-output-bytes",
+        "slope_method": "ordinary-least-squares",
+        "slope_minimum_samples": 3,
+        "slope_minimum_span_ms": 1000,
+        "measurement_samples": 2,
+        "measurement_span_ms": 3182,
+        "peak_retained_evidence_bytes": 13620677
+      },
+      "rss_slope_bytes_per_minute": null
+    },
+    "cleanup": {
+      "force_killed": false,
+      "remaining": [],
+      "leftover_profiles": [],
+      "profile_cleanup_errors": []
+    }
+  },
+  {
+    "shard": "parallel",
+    "engine": "shotium",
+    "scenario": "parallel",
+    "repeat": 1,
+    "attempt": 1,
+    "concurrency": 1,
+    "status": "pass",
+    "settle": {
+      "stable": true,
+      "launch_ms": 14.932,
+      "dispatch_to_launch_ms": 1036,
+      "warmups": 3,
+      "latency_ms": [
+        14.387,
+        5.953,
+        4.651
+      ],
+      "rss_bytes": [
+        222789632,
+        222789632,
+        222789632
+      ],
+      "latency_cv": 0.63448,
+      "rss_drift": 0,
+      "warmup_latency_stable": false,
+      "warmup_rss_stable": true,
+      "readiness_gate": "fixed-warmups-plus-host-cpu",
+      "system": {
+        "stable": true,
+        "cpu_limit": 36,
+        "samples": [
+          {
+            "at": "2026-12-13T13:24:15.872Z",
+            "cpu_percent": 25.837081459270365,
+            "available_bytes": 12796182528
+          },
+          {
+            "at": "2026-12-13T13:24:17.187Z",
+            "cpu_percent": 20.037209302325582,
+            "available_bytes": 12856049664
+          },
+          {
+            "at": "2026-12-13T13:24:18.480Z",
+            "cpu_percent": 30.356122643306037,
+            "available_bytes": 12877279232
+          }
+        ]
+      },
+      "measurement_started_epoch_ms": 1797168258481,
+      "measurement_completed_epoch_ms": 1797168261567,
+      "measurement_wall_time_ms": 3086.104,
+      "determinism": {
+        "compared": 98,
+        "differing": 0
+      },
+      "rss_adjustment": {
+        "method": "subtract-retained-png-output-bytes",
+        "slope_method": "ordinary-least-squares",
+        "slope_minimum_samples": 3,
+        "slope_minimum_span_ms": 1000,
+        "measurement_samples": 1,
+        "measurement_span_ms": 0,
+        "peak_retained_evidence_bytes": 13620677
+      },
+      "rss_slope_bytes_per_minute": null
+    },
+    "cleanup": {
+      "force_killed": false,
+      "remaining": [],
+      "leftover_profiles": [],
+      "profile_cleanup_errors": []
+    }
+  },
+  {
+    "shard": "parallel",
+    "engine": "shotium",
+    "scenario": "parallel",
+    "repeat": 1,
+    "attempt": 1,
+    "concurrency": 2,
+    "status": "pass",
+    "settle": {
+      "stable": true,
+      "launch_ms": 14.91,
+      "dispatch_to_launch_ms": 1008,
+      "warmups": 3,
+      "latency_ms": [
+        15.049,
+        4.387,
+        3.607
+      ],
+      "rss_bytes": [
+        201711616,
+        201711616,
+        201711616
+      ],
+      "latency_cv": 0.83229,
+      "rss_drift": 0,
+      "warmup_latency_stable": false,
+      "warmup_rss_stable": true,
+      "readiness_gate": "fixed-warmups-plus-host-cpu",
+      "system": {
+        "stable": true,
+        "cpu_limit": 36,
+        "samples": [
+          {
+            "at": "2026-12-13T13:24:35.657Z",
+            "cpu_percent": 28.100775193798448,
+            "available_bytes": 13067689984
+          },
+          {
+            "at": "2026-12-13T13:24:36.945Z",
+            "cpu_percent": 20.32005954596204,
+            "available_bytes": 13133058048
+          },
+          {
+            "at": "2026-12-13T13:24:38.234Z",
+            "cpu_percent": 34.146341463414636,
+            "available_bytes": 13139443712
+          }
+        ]
+      },
+      "measurement_started_epoch_ms": 1797168278234,
+      "measurement_completed_epoch_ms": 1797168280918,
+      "measurement_wall_time_ms": 2683.42,
+      "determinism": {
+        "compared": 98,
+        "differing": 0
+      },
+      "rss_adjustment": {
+        "method": "subtract-retained-png-output-bytes",
+        "slope_method": "ordinary-least-squares",
+        "slope_minimum_samples": 3,
+        "slope_minimum_span_ms": 1000,
+        "measurement_samples": 1,
+        "measurement_span_ms": 0,
+        "peak_retained_evidence_bytes": 13620677
+      },
+      "rss_slope_bytes_per_minute": null
+    },
+    "cleanup": {
+      "force_killed": false,
+      "remaining": [],
+      "leftover_profiles": [],
+      "profile_cleanup_errors": []
+    }
+  },
+  {
+    "shard": "parallel",
+    "engine": "shotium",
+    "scenario": "parallel",
+    "repeat": 1,
+    "attempt": 1,
+    "concurrency": 4,
+    "status": "pass",
+    "settle": {
+      "stable": true,
+      "launch_ms": 15.556,
+      "dispatch_to_launch_ms": 1012,
+      "warmups": 3,
+      "latency_ms": [
+        17.548,
+        6.296,
+        5.211
+      ],
+      "rss_bytes": [
+        200253440,
+        200253440,
+        200253440
+      ],
+      "latency_cv": 0.70533,
+      "rss_drift": 0,
+      "warmup_latency_stable": false,
+      "warmup_rss_stable": true,
+      "readiness_gate": "fixed-warmups-plus-host-cpu",
+      "system": {
+        "stable": true,
+        "cpu_limit": 36,
+        "samples": [
+          {
+            "at": "2026-12-13T13:24:52.386Z",
+            "cpu_percent": 31.831395348837212,
+            "available_bytes": 13045190656
+          },
+          {
+            "at": "2026-12-13T13:24:53.667Z",
+            "cpu_percent": 21.396396396396398,
+            "available_bytes": 13113700352
+          },
+          {
+            "at": "2026-12-13T13:24:54.958Z",
+            "cpu_percent": 28.670922809053977,
+            "available_bytes": 13125910528
+          }
+        ]
+      },
+      "measurement_started_epoch_ms": 1797168294958,
+      "measurement_completed_epoch_ms": 1797168297562,
+      "measurement_wall_time_ms": 2604.066,
+      "determinism": {
+        "compared": 98,
+        "differing": 0
+      },
+      "rss_adjustment": {
+        "method": "subtract-retained-png-output-bytes",
+        "slope_method": "ordinary-least-squares",
+        "slope_minimum_samples": 3,
+        "slope_minimum_span_ms": 1000,
+        "measurement_samples": 1,
+        "measurement_span_ms": 0,
+        "peak_retained_evidence_bytes": 13620677
+      },
+      "rss_slope_bytes_per_minute": null
+    },
+    "cleanup": {
+      "force_killed": false,
+      "remaining": [],
+      "leftover_profiles": [],
+      "profile_cleanup_errors": []
+    }
+  },
+  {
+    "shard": "resident",
+    "engine": "shotium",
+    "scenario": "resident",
+    "repeat": 1,
+    "attempt": 1,
+    "concurrency": 1,
+    "status": "noisy",
+    "settle": {
+      "stable": false,
+      "warmups": 3,
+      "latency_ms": [
+        277,
+        10,
+        9
+      ],
+      "rss_bytes": [
+        294064128,
+        295088128,
+        299003904
+      ],
+      "latency_cv": 1.56529,
+      "rss_drift": 0.01674,
+      "warmup_latency_stable": false,
+      "warmup_rss_stable": true,
+      "readiness_gate": "fixed-warmups-plus-host-cpu",
+      "system": {
+        "stable": false,
+        "cpu_limit": 52,
+        "samples": [
+          {
+            "at": "2026-12-13T13:22:44.553Z",
+            "cpu_percent": 33.550000000000004,
+            "available_bytes": 13030576128
+          },
+          {
+            "at": "2026-12-13T13:22:45.856Z",
+            "cpu_percent": 56.69892072943804,
+            "available_bytes": 13091160064
+          },
+          {
+            "at": "2026-12-13T13:22:47.163Z",
+            "cpu_percent": 53.01599537483137,
+            "available_bytes": 13063856128
+          },
+          {
+            "at": "2026-12-13T13:22:48.468Z",
+            "cpu_percent": 35.851966075558984,
+            "available_bytes": 13121519616
+          },
+          {
+            "at": "2026-12-13T13:22:49.746Z",
+            "cpu_percent": 45.229480099028756,
+            "available_bytes": 13116514304
+          }
+        ]
+      },
+      "determinism": {
+        "compared": 0,
+        "differing": 0
+      },
+      "rss_adjustment": {
+        "method": "subtract-retained-png-output-bytes",
+        "slope_method": "ordinary-least-squares",
+        "slope_minimum_samples": 3,
+        "slope_minimum_span_ms": 1000,
+        "measurement_samples": 13,
+        "measurement_span_ms": 13090,
+        "peak_retained_evidence_bytes": 0
+      },
+      "rss_slope_bytes_per_minute": 209970352.695
+    },
+    "cleanup": {
+      "force_killed": false,
+      "remaining": [],
+      "leftover_profiles": [],
+      "profile_cleanup_errors": []
+    }
+  },
+  {
+    "shard": "resident",
+    "engine": "shotium",
+    "scenario": "resident",
+    "repeat": 1,
+    "attempt": 2,
+    "concurrency": 1,
+    "status": "pass",
+    "settle": {
+      "stable": true,
+      "warmups": 3,
+      "latency_ms": [
+        12,
+        11,
+        9
+      ],
+      "rss_bytes": [
+        271917056,
+        273342464,
+        363937792
+      ],
+      "latency_cv": 0.14321,
+      "rss_drift": 0.33665,
+      "warmup_latency_stable": false,
+      "warmup_rss_stable": false,
+      "readiness_gate": "fixed-warmups-plus-host-cpu",
+      "system": {
+        "stable": true,
+        "cpu_limit": 52,
+        "samples": [
+          {
+            "at": "2026-12-13T13:23:03.920Z",
+            "cpu_percent": 4.685138539042821,
+            "available_bytes": 13160923136
+          },
+          {
+            "at": "2026-12-13T13:23:05.260Z",
+            "cpu_percent": 45.34794309880815,
+            "available_bytes": 13124464640
+          },
+          {
+            "at": "2026-12-13T13:23:06.550Z",
+            "cpu_percent": 42.95125164690382,
+            "available_bytes": 13163868160
+          }
+        ]
+      },
+      "measurement_started_epoch_ms": 1797168186550,
+      "measurement_completed_epoch_ms": 1797168199080,
+      "measurement_wall_time_ms": 616,
+      "determinism": {
+        "compared": 7,
+        "differing": 0
+      },
+      "rss_adjustment": {
+        "method": "subtract-retained-png-output-bytes",
+        "slope_method": "ordinary-least-squares",
+        "slope_minimum_samples": 3,
+        "slope_minimum_span_ms": 1000,
+        "measurement_samples": 7,
+        "measurement_span_ms": 10835,
+        "peak_retained_evidence_bytes": 0
+      },
+      "rss_slope_bytes_per_minute": 202986956.953
+    },
+    "cleanup": {
+      "force_killed": false,
+      "remaining": [],
+      "leftover_profiles": [],
+      "profile_cleanup_errors": []
+    }
+  },
+  {
+    "shard": "resilience",
+    "engine": "shotium",
+    "scenario": "faults",
+    "repeat": 1,
+    "attempt": 1,
+    "concurrency": 1,
+    "status": "pass",
+    "settle": {
+      "stable": true,
+      "launch_ms": 21.373,
+      "dispatch_to_launch_ms": 1765,
+      "warmups": 3,
+      "latency_ms": [
+        22.586,
+        7.071,
+        6.159
+      ],
+      "rss_bytes": [
+        215101440,
+        215101440,
+        215101440
+      ],
+      "latency_cv": 0.7733,
+      "rss_drift": 0,
+      "warmup_latency_stable": false,
+      "warmup_rss_stable": true,
+      "readiness_gate": "fixed-warmups-plus-host-cpu",
+      "system": {
+        "stable": true,
+        "cpu_limit": 76,
+        "samples": [
+          {
+            "at": "2026-12-13T13:26:02.542Z",
+            "cpu_percent": 52.256186317321685,
+            "available_bytes": 12827881472
+          },
+          {
+            "at": "2026-12-13T13:26:03.969Z",
+            "cpu_percent": 48.44192634560906,
+            "available_bytes": 12853129216
+          },
+          {
+            "at": "2026-12-13T13:26:05.466Z",
+            "cpu_percent": 52.452173913043474,
+            "available_bytes": 13100851200
+          }
+        ]
+      },
+      "determinism": {
+        "compared": 0,
+        "differing": 0
+      },
+      "rss_adjustment": {
+        "method": "subtract-retained-png-output-bytes",
+        "slope_method": "ordinary-least-squares",
+        "slope_minimum_samples": 3,
+        "slope_minimum_span_ms": 1000,
+        "measurement_samples": 9,
+        "measurement_span_ms": 7682,
+        "peak_retained_evidence_bytes": 0
+      },
+      "rss_slope_bytes_per_minute": 2170730329.83
+    },
+    "cleanup": {
+      "force_killed": false,
+      "remaining": [],
+      "leftover_profiles": [],
+      "profile_cleanup_errors": []
+    }
+  },
+  {
+    "shard": "resilience",
+    "engine": "shotium",
+    "scenario": "soak",
+    "repeat": 1,
+    "attempt": 1,
+    "concurrency": 4,
+    "status": "pass",
+    "settle": {
+      "stable": true,
+      "launch_ms": 27.342,
+      "dispatch_to_launch_ms": 1778,
+      "warmups": 3,
+      "latency_ms": [
+        21.975,
+        6.11,
+        6.461
+      ],
+      "rss_bytes": [
+        191594496,
+        191594496,
+        191594496
+      ],
+      "latency_cv": 0.78678,
+      "rss_drift": 0,
+      "warmup_latency_stable": false,
+      "warmup_rss_stable": true,
+      "readiness_gate": "fixed-warmups-plus-host-cpu",
+      "system": {
+        "stable": true,
+        "cpu_limit": 76,
+        "samples": [
+          {
+            "at": "2026-12-13T13:26:19.971Z",
+            "cpu_percent": 50.775945683802135,
+            "available_bytes": 13085130752
+          },
+          {
+            "at": "2026-12-13T13:26:21.400Z",
+            "cpu_percent": 45.31067799433616,
+            "available_bytes": 13103788032
+          },
+          {
+            "at": "2026-12-13T13:26:22.920Z",
+            "cpu_percent": 48.90396659707724,
+            "available_bytes": 13100167168
+          }
+        ]
+      },
+      "measurement_started_epoch_ms": 1797168382921,
+      "requested_soak_iterations": 1000,
+      "completed_soak_iterations": 1000,
+      "succeeded_soak_iterations": 1000,
+      "failed_soak_iterations": 0,
+      "failure_rate": 0,
+      "soak_stop_reason": "iteration-limit",
+      "measurement_completed_epoch_ms": 1797168411934,
+      "measurement_wall_time_ms": 29013.073,
+      "determinism": {
+        "compared": 1000,
+        "differing": 0
+      },
+      "rss_adjustment": {
+        "method": "subtract-retained-png-output-bytes",
+        "slope_method": "ordinary-least-squares",
+        "slope_minimum_samples": 3,
+        "slope_minimum_span_ms": 1000,
+        "measurement_samples": 10,
+        "measurement_span_ms": 27194,
+        "peak_retained_evidence_bytes": 138746578
+      },
+      "rss_slope_bytes_per_minute": 29414614.144
+    },
+    "cleanup": {
+      "force_killed": false,
+      "remaining": [],
+      "leftover_profiles": [],
+      "profile_cleanup_errors": []
+    }
+  }
+]
