@@ -127,6 +127,16 @@ source_set("shot_core") {
     "shot_url_loader.h",
   ]
   sources += get_target_outputs(":shot_embedded_paks")
+  if (is_wasm) {
+    # What stands in for the system and the network there: the host's
+    # fonts, and the bytes it supplies for what a document references.
+    sources += [
+      "shot_wasm_fonts.cc",
+      "shot_wasm_fonts.h",
+      "shot_wasm_resources.cc",
+      "shot_wasm_resources.h",
+    ]
+  }
   deps = [
     ":shot_embedded_paks",
     "//crypto",

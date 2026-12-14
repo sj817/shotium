@@ -22,6 +22,8 @@
 
 #include "base/at_exit.h"
 #include "base/command_line.h"
+#include "base/compiler_specific.h"
+#include "base/containers/span.h"
 #include "base/logging.h"
 #include "base/logging/logging_settings.h"
 #include "base/no_destructor.h"
@@ -31,7 +33,10 @@
 #include "shot/shot_network.h"
 #include "shot/shot_request.h"
 #include "shot/shot_runtime.h"
+#include "shot/shot_wasm_fonts.h"
+#include "shot/shot_wasm_resources.h"
 #include "third_party/blink/renderer/platform/heap/thread_state.h"
+#include "url/gurl.h"
 
 namespace {
 
@@ -91,6 +96,46 @@ EMSCRIPTEN_KEEPALIVE int shotium_start() {
   return 0;
 }
 
+// Adds a font file or collection to the ones documents are drawn with, and
+// returns how many faces it held; zero if the bytes are not a font. The
+// instance has no fonts but these. The first one added is what a generic
+// family, or a family nobody added, falls back to. The bytes are copied.
+EMSCRIPTEN_KEEPALIVE int shotium_add_font(const uint8_t* data, size_t size) {
+  // SAFETY: the host passes `size` readable bytes at `data`.
+  return shot::AddHostFont(UNSAFE_BUFFERS(base::span(data, size)));
+}
+
+// Supplies the bytes of something documents reference, under the URL they
+// name it by: an image, a stylesheet, a web font. `content_type` is the
+// Content-Type it would have been served with; empty means guess from the
+// URL. The bytes are copied and stay until shotium_clear_resources().
+EMSCRIPTEN_KEEPALIVE void shotium_add_resource(const char* url,
+                                               size_t url_size,
+                                               const char* content_type,
+                                               size_t content_type_size,
+                                               const uint8_t* data,
+                                               size_t size) {
+  // SAFETY: the host passes `size` readable bytes at `data`.
+  shot::AddHostResource(GURL(std::string_view(url, url_size)),
+                        std::string_view(content_type, content_type_size),
+                        UNSAFE_BUFFERS(base::span(data, size)));
+}
+
+EMSCRIPTEN_KEEPALIVE void shotium_clear_resources() {
+  shot::ClearHostResources();
+}
+
+// The URLs the last capture asked for and had not been given, for a host
+// that wants to supply them and capture again. An instance has no network.
+EMSCRIPTEN_KEEPALIVE size_t shotium_missing_count() {
+  return shot::MissingHostResources().size();
+}
+
+EMSCRIPTEN_KEEPALIVE const char* shotium_missing_url(size_t index) {
+  const auto& missing = shot::MissingHostResources();
+  return index < missing.size() ? missing[index].c_str() : "";
+}
+
 // Renders one document.
 //
 // `request` is the JSON object every entry point takes; shot_request.h has
@@ -108,6 +153,7 @@ EMSCRIPTEN_KEEPALIVE int shotium_capture(const char* request,
   Engine& engine = GetEngine();
   engine.image = shot::Bytes();
   engine.error.clear();
+  shot::ClearMissingHostResources();
   if (!engine.runtime) {
     engine.error = "the engine has not been started";
     return -1;

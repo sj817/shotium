@@ -24,11 +24,18 @@ config("libwebp_config") {
   defines = [
     "WEBP_NEAR_LOSSLESS=0",
     "WEBP_DISABLE_STATS",
-    "WEBP_USE_THREAD",
   ]
 
-  # WEBP_REDUCE_SIZE is defined for non-desktop platforms only.
-  if (!is_chromeos && !is_win && !is_mac && !is_linux) {
+  # A WebAssembly instance has one thread. Without the define the encoder's
+  # second worker runs where it is launched; with it the launch fails and the
+  # encode fails with it.
+  if (!is_wasm) {
+    defines += [ "WEBP_USE_THREAD" ]
+  }
+
+  # WEBP_REDUCE_SIZE is defined for non-desktop platforms only. WebAssembly
+  # is the desktop engine, so it keeps the same encoder.
+  if (!is_chromeos && !is_win && !is_mac && !is_linux && !is_wasm) {
     defines += [ "WEBP_REDUCE_SIZE" ]
   }
   if (!is_ios) {

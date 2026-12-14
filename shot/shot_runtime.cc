@@ -77,6 +77,9 @@
 #include "base/memory/discardable_memory.h"
 #include "base/memory/raw_ptr.h"
 #include "base/task/single_thread_task_runner.h"
+#include "shot/shot_wasm_fonts.h"
+#include "third_party/blink/public/platform/web_font_render_style.h"
+#include "third_party/skia/include/core/SkFontTypes.h"
 #endif
 
 namespace shot {
@@ -443,6 +446,19 @@ base::expected<std::unique_ptr<ShotRuntime>, std::string> ShotRuntime::Create(
   base::ThreadPool::PostTask(
       FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_BLOCKING},
       base::BindOnce([] { std::ignore = skia::DefaultFontMgr(); }));
+#endif
+
+#if BUILDFLAG(IS_ASMJS)
+  // The host's fonts are the only ones there are, and no system setting says
+  // how to draw them. Wherever the module runs: grayscale antialiasing, and
+  // unhinted outlines at subpixel positions.
+  skia::OverrideDefaultSkFontMgrFactory([] { return HostFontManager(); });
+  blink::WebFontRenderStyle::SetAntiAlias(true);
+  blink::WebFontRenderStyle::SetSubpixelRendering(false);
+  blink::WebFontRenderStyle::SetSubpixelPositioning(true);
+  blink::WebFontRenderStyle::SetHinting(SkFontHinting::kNone);
+  blink::WebFontRenderStyle::SetAutoHint(false);
+  blink::WebFontRenderStyle::SetUseBitmaps(true);
 #endif
 
   // CPU image-filter passes are independent by scanline, but Skia's default
