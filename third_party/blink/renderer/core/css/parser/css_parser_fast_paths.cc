@@ -7,7 +7,9 @@
 #include <array>
 #include <cstddef>
 
-#ifdef __SSE2__
+// shot: not in WebAssembly, where __SSE2__ means Emscripten's SSE2-on-wasm-SIMD
+// headers: they lack the x86 vector typedefs and AVX2 this code also uses.
+#if (defined(__SSE2__) && !defined(__EMSCRIPTEN__))
 #include <immintrin.h>
 #elif defined(__ARM_NEON__)
 #include <arm_neon.h>
@@ -297,13 +299,13 @@ static unsigned FindLengthOfValidDouble(base::span<const LChar> chars) {
 
   bool decimal_mark_seen = false;
   unsigned valid_length = 0;
-#if defined(__SSE2__) || defined(__ARM_NEON__)
+#if (defined(__SSE2__) && !defined(__EMSCRIPTEN__)) || defined(__ARM_NEON__)
   if (chars.size() >= 16) {
     uint8_t b __attribute__((vector_size(16)));
     UNSAFE_BUFFERS(memcpy(&b, chars.data(), sizeof(b)));
     auto is_decimal_mask = (b >= '0' && b <= '9');
     auto is_mark_mask = (b == '.');
-#ifdef __SSE2__
+#if (defined(__SSE2__) && !defined(__EMSCRIPTEN__))
     uint16_t is_decimal_bits =
         _mm_movemask_epi8(reinterpret_cast<__m128i>(is_decimal_mask));
     uint16_t is_mark_bits =
@@ -457,7 +459,22 @@ ALWAYS_INLINE static unsigned ParsePositiveDouble(base::span<const LChar> chars,
   int bytes_left = length - position;
   unsigned num_decimals = bytes_left > kMaxDecimals ? kMaxDecimals : bytes_left;
 
-#ifdef __SSE2__
+#if defined(__EMSCRIPTEN__)
+  // shot: the SSE2 branch's arithmetic, digit by digit. Dividing by the
+  // scale instead, as the loop below does, can land on a different double,
+  // and a length that parses differently lays out differently from the x86
+  // and ARM engines that take the vector branches.
+  static constexpr double kDiv1e7 = 0.000000100000000000000009;
+  if (chars.subspan(position).size() >= 7) {
+    uint32_t fraction = 0;
+    for (unsigned i = 0; i < static_cast<unsigned>(kMaxDecimals); ++i) {
+      fraction = fraction * 10 +
+                 (i < num_decimals ? chars[position + i] - '0' : 0);
+    }
+    value = local_value + fraction * kDiv1e7;
+    return length;
+  }
+#elif defined(__SSE2__)
   // The closest double to 1e-7, rounded _up_ instead of to nearest.
   // We specifically don't want a value _smaller_ than 1e-7, because
   // we have specific midpoints (like 0.1) that we want specific values for

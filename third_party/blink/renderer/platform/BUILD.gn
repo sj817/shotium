@@ -1166,7 +1166,15 @@ component("platform") {
     ]
   }
   if (is_wasm) {
-    sources += [ "fonts/wasm/font_cache_wasm.cc" ]
+    sources += [
+      "fonts/wasm/font_cache_wasm.cc",
+
+      # Windows' script-to-family table, which the WebAssembly fallback
+      # consults the way Windows does; it depends on nothing but ICU and the
+      # font manager.
+      "fonts/win/font_fallback_win.cc",
+      "fonts/win/font_fallback_win.h",
+    ]
   }
 
   if (is_win) {

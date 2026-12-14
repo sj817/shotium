@@ -43,7 +43,9 @@
 // it would help slightly to unroll 2x manually to extract more ILP;
 // there are many paths where there are long dependency chains.
 
-#ifdef __SSE2__
+// shot: not in WebAssembly, where __SSE2__ means Emscripten's SSE2-on-wasm-SIMD
+// headers: they lack the x86 vector typedefs and AVX2 this code also uses.
+#if (defined(__SSE2__) && !defined(__EMSCRIPTEN__))
 #include <immintrin.h>
 #elif defined(__ARM_NEON__)
 #include <arm_neon.h>
@@ -52,7 +54,7 @@
 #include "base/compiler_specific.h"
 #include "third_party/blink/renderer/platform/wtf/text/string_view.h"
 
-#ifdef __SSE2__
+#if (defined(__SSE2__) && !defined(__EMSCRIPTEN__))
 
 // Loads the 16 next UTF-16 runes, but any character that is >= 256
 // will be converted into 0xFF, so that it has no chance of matching

@@ -21,6 +21,7 @@
 #include "third_party/skia/include/core/SkTypeface.h"
 #include "third_party/skia/include/ports/SkFontMgr_Fontations.h"
 #include "third_party/skia/include/ports/SkFontScanner_Fontations.h"
+#include "third_party/skia/include/ports/SkTypeface_fontations.h"
 
 namespace shot {
 
@@ -33,6 +34,26 @@ class Family final : public SkFontStyleSet {
 
   const std::string& name() const { return name_; }
   void Add(sk_sp<SkTypeface> face) { faces_.push_back(std::move(face)); }
+
+  // Whether a document naming `name` means this family: its own name, or any
+  // other its fonts give in their name tables -- the localized ones a page
+  // may use, such as 微软雅黑, which DirectWrite also answers to.
+  bool Named(std::string_view name) const {
+    if (base::EqualsCaseInsensitiveASCII(name_, name)) {
+      return true;
+    }
+    for (const std::string& alias : aliases_) {
+      if (base::EqualsCaseInsensitiveASCII(alias, name)) {
+        return true;
+      }
+    }
+    return false;
+  }
+  void AddAlias(std::string alias) {
+    if (!Named(alias)) {
+      aliases_.push_back(std::move(alias));
+    }
+  }
 
   // The face nearest `style` that has a glyph for `character`, or the first
   // that has one at all: a family's bold may cover what its regular does not.
@@ -68,6 +89,7 @@ class Family final : public SkFontStyleSet {
 
  private:
   const std::string name_;
+  std::vector<std::string> aliases_;
   std::vector<sk_sp<SkTypeface>> faces_;
 };
 
@@ -91,20 +113,66 @@ class Manager final : public SkFontMgr {
  public:
   Manager() : loader_(SkFontMgr_New_Fontations_Empty()) {}
 
+  // Every face in the file, and of a variable font every named instance, as
+  // DirectWrite and fontconfig list them: a document asking for weight 400
+  // of Noto Sans SC gets its Regular instance, not the Thin one the font
+  // happens to default to.
   int Add(sk_sp<SkData> data) {
+    const std::unique_ptr<SkFontScanner> scanner =
+        SkFontScanner_Make_Fontations();
     int faces = 0;
     {
       SkMemoryStream stream(data);
-      if (!SkFontScanner_Make_Fontations()->scanFile(&stream, &faces)) {
+      if (!scanner->scanFile(&stream, &faces)) {
         return 0;
       }
     }
     int added = 0;
     for (int index = 0; index < faces; ++index) {
-      sk_sp<SkTypeface> face = loader_->makeFromData(data, index);
-      if (!face) {
-        continue;
+      int instances = 0;
+      {
+        SkMemoryStream stream(data);
+        if (!scanner->scanFace(&stream, index, &instances)) {
+          continue;
+        }
       }
+      for (int instance = instances > 0 ? 1 : 0; instance <= instances;
+           ++instance) {
+        if (AddFace(data, *scanner, index, instance)) {
+          ++added;
+        }
+      }
+    }
+    return added;
+  }
+
+ private:
+  // One face, or one named instance (from 1) of a variable face.
+  bool AddFace(const sk_sp<SkData>& data,
+               const SkFontScanner& scanner,
+               int index,
+               int instance) {
+    SkFontArguments args;
+    args.setCollectionIndex(index);
+    SkFontScanner::VariationPosition position;
+    if (instance > 0) {
+      SkMemoryStream stream(data);
+      SkString instance_name;
+      SkFontStyle style;
+      bool fixed_pitch = false;
+      SkFontScanner::AxisDefinitions axes;
+      if (!scanner.scanInstance(&stream, index, instance, &instance_name,
+                                &style, &fixed_pitch, &axes, &position)) {
+        return false;
+      }
+      args.setVariationDesignPosition(
+          {position.data(), static_cast<int>(position.size())});
+    }
+    sk_sp<SkTypeface> face = SkTypeface_Make_Fontations(data, args);
+    if (!face) {
+      return false;
+    }
+    {
       SkString name;
       face->getFamilyName(&name);
       Family* family = Find(name.c_str());
@@ -112,19 +180,25 @@ class Manager final : public SkFontMgr {
         families_.push_back(sk_make_sp<Family>(std::string(name.c_str())));
         family = families_.back().get();
       }
+      SkTypeface::LocalizedStrings* names = face->createFamilyNameIterator();
+      SkTypeface::LocalizedString alias;
+      while (names->next(&alias)) {
+        if (alias.fString.size()) {
+          family->AddAlias(std::string(alias.fString.c_str()));
+        }
+      }
+      names->unref();
       family->Add(std::move(face));
-      ++added;
     }
-    return added;
+    return true;
   }
 
- private:
   Family* Find(const char name[]) const {
     if (!name) {
       return nullptr;
     }
     for (const sk_sp<Family>& family : families_) {
-      if (base::EqualsCaseInsensitiveASCII(family->name(), name)) {
+      if (family->Named(name)) {
         return family.get();
       }
     }

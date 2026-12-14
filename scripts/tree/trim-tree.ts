@@ -302,7 +302,8 @@ const whitelist = [
   'third_party/boringssl/src/third_party/fiat/curve25519_32.h',
   'third_party/boringssl/src/third_party/fiat/p256_32.h',
   'third_party/boringssl/src/third_party/fiat/p256_field_32.br.c.inc',
-  'third_party/cppgc/wasm/', 'third_party/zlib/inflate.c',
+  'third_party/cppgc/wasm/', 'third_party/highway/src/hwy/ops/wasm_128-inl.h',
+  'third_party/zlib/inflate.c',
 ];
 
 // Rule 8. A path under build/ with one of these as a directory name belongs to
