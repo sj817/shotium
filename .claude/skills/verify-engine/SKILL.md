@@ -144,6 +144,7 @@ Known intended differences from Chrome:
 | `performance.mark()` drops `detail`; task attribution returns null; font memory is not reported to a heap-growth heuristic | No pixel effect |
 | `backdrop-filter` on empty transparent elements paints on the CPU | It blurs what is behind it, also under `pointer-events: none`, clips and masks; `visibility: hidden`, `display: none` and `opacity: 0` stay invisible |
 | CSS 3D depth sorting and `backface-visibility: hidden` paint on the CPU | Near faces hide far ones, intersecting planes are split and sorted, coplanar ones keep paint order. Shared intersection edges can differ by one pixel from Chrome's GPU raster |
+| Windows text is drawn and measured by Fontations, as on Linux and in WebAssembly (`shot/shot_font_manager.h`): grayscale, unhinted, contrast 1, gamma 1.8 | Glyph edges differ from Chrome's DirectWrite text, and a line in a system font can be a pixel taller or shorter, which moves what follows it: on the corpus the whole image went from 1.5% to 3.3% differing, s1_text to 9.9%, s8_images to 12.5% (shifted, not redrawn) |
 
 Use `--skip-build` to check the artifacts just built; without it the script
 starts `pnpm build:engine` again.

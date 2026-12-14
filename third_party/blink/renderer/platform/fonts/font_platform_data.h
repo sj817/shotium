@@ -132,7 +132,9 @@ class PLATFORM_EXPORT FontPlatformData
   bool FontContainsCharacter(UChar32 character) const;
 #endif
 
-#if !BUILDFLAG(IS_WIN) && !BUILDFLAG(IS_MAC)
+// shot: Windows too, whose text is drawn from the same style (see
+// font_metrics.cc).
+#if !BUILDFLAG(IS_MAC)
   const WebFontRenderStyle& GetFontRenderStyle() const { return style_; }
 #endif
 

@@ -47,10 +47,15 @@ and workflow behaviour must agree with the current checkout.
 - Blink initialisation is process-wide and cannot be restarted. Keep Blink
   work serialised through the engine service. Parallel rendering uses
   separate processes; destroying a handle does not reset Blink.
-- Preserve font rasterisation settings in `shot/shot_runtime.cc`: grayscale
-  antialiasing, fixed gamma, `kUnknown_SkPixelGeometry`, isolated DirectWrite
-  on Windows. Repeated renders in the same environment must be deterministic.
-  Host fonts can differ; this is not a promise of identical pixels across OSes.
+- Preserve the text path in `shot/shot_runtime.cc` and
+  `shot/shot_font_manager.h`: Fontations draws and measures every font
+  (DirectWrite only matches them on Windows), grayscale antialiasing, unhinted
+  outlines at subpixel positions, contrast 1 and gamma 1.8 on every platform,
+  `kUnknown_SkPixelGeometry`, ICU's default locale pinned to en-US. The same
+  font files then render identical pixels on Windows and in WebAssembly
+  (`pnpm verify:wasm` holds them to it); Linux takes the same path but no
+  check compares it yet. Which fonts a host has still differs, and macOS
+  still draws with CoreText.
 - The C ABI in `shot/shot_api.h` has no Chromium headers or C++ ownership
   crossing the boundary. Free returned buffers through the matching API.
 - The published TypeScript package has zero runtime dependencies. Importing

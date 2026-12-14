@@ -48,21 +48,29 @@ CLI / --serve / C ABI / Node addon
 - [shot_runtime.cc](../../shot/shot_runtime.cc) owns process setup, fonts and
   feature flags. Keep `RasterInducingScroll` disabled: its paint operations
   require compositor scroll state that this engine does not provide.
-- Preserve grayscale antialiasing, fixed gamma and the isolated Windows
-  DirectWrite factory. These remove host ClearType/cache variation; they do
-  not supply identical fonts to different machines. Compare determinism in
-  a controlled environment and use explicit fonts in portable fixtures.
+- Text is one path on Windows, Linux and WebAssembly: Fontations typefaces
+  (on Windows `shot_font_manager.cc` wraps the isolated DirectWrite
+  manager, which only matches families and fallback), one
+  `WebFontRenderStyle` and one contrast/gamma pair set in `shot_runtime.cc`,
+  and Blink's Fontations branches in `font_metrics.cc`, `simple_font_data.cc`
+  and `font_cache_skia_win.cc`. A platform branch there that is not about
+  *finding* fonts makes the same page render differently per platform. This
+  removes host ClearType/fontconfig/cache variation; it does not supply
+  identical fonts to different machines. Compare determinism in a
+  controlled environment and use explicit fonts in portable fixtures.
   On Windows the menu, small-caption and status fonts read their system
   metrics on first use. Preserve explicit host overrides and the fallback
   height rules. Long unicode-range lists may share parsed values within
   one CSS stream after a full match including the delimiter. Skip sorting
   and merging only for ascending ranges separated by a gap. Windows keeps
-  up to 1024 DirectWrite strikes under the existing byte limit. For plain
+  up to 1024 glyph strikes under the existing byte limit. For plain
   horizontal Han text, a fragment completely outside a subset's ranges can
   move directly to the next face if the current face has no substitution
   tables. Preserve the fallback order, variation selectors and final attempt.
   Skia selects CPU routines at startup. Its vector raster pipeline must match
-  the original rounding and reciprocal behaviour, including for blend modes.
+  the original rounding and reciprocal behaviour, including for blend modes;
+  WebAssembly compiles the SSE2 routines onto wasm SIMD, so they must keep
+  matching there too.
   Test colour gradients, transforms and transparent edges when changing it.
   Workers that need the same large mipmap share its construction. The
   lock covers the shared cache lookup and construction after lazy pixel

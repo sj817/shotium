@@ -17,6 +17,7 @@
 #include "base/logging.h"
 #include "base/time/time.h"
 #include "base/i18n/icu_util.h"
+#include "base/i18n/rtl.h"
 #include "base/location.h"
 #include "base/memory/discardable_memory_allocator.h"
 #include "base/memory_coordinator/memory_consumer.h"
@@ -53,6 +54,7 @@
 #include "third_party/blink/public/platform/scheduler/web_thread_scheduler.h"
 #include "third_party/blink/public/web/blink.h"
 #include "third_party/blink/renderer/platform/fonts/font_custom_platform_data.h"
+#include "third_party/blink/public/platform/web_font_render_style.h"
 #include "third_party/blink/renderer/platform/heap/thread_state.h"
 #include "third_party/skia/include/core/SkExecutor.h"
 #include "third_party/skia/include/core/SkGraphics.h"
@@ -68,6 +70,7 @@
 
 #include <string_view>
 
+#include "shot/shot_font_manager.h"
 #include "third_party/skia/include/core/SkFontMgr.h"
 #include "third_party/blink/public/web/win/web_font_rendering.h"
 #include "third_party/skia/include/ports/SkTypeface_win.h"
@@ -78,7 +81,6 @@
 #include "base/memory/raw_ptr.h"
 #include "base/task/single_thread_task_runner.h"
 #include "shot/shot_wasm_fonts.h"
-#include "third_party/blink/public/platform/web_font_render_style.h"
 #include "third_party/skia/include/core/SkFontTypes.h"
 #endif
 
@@ -240,6 +242,35 @@ class HeapDiscardableMemoryAllocator final
 };
 #endif  // BUILDFLAG(IS_ASMJS)
 
+// Text is drawn the same way on every platform. The typefaces are Fontations
+// everywhere -- shot_font_manager.h on Windows, the host's fonts in
+// WebAssembly, fontconfig's files on Linux -- and these are the settings for
+// all of them, rather than what a host's fontconfig or ClearType configuration
+// says: grayscale antialiasing, glyphs at subpixel positions, advances and
+// outlines unhinted.
+//
+// Unhinted because hinting is the part that differs: normal or full hinting
+// changes advances, so a line wrapped differently than under DirectWrite, and
+// slight hinting moved no measurement this setting does not already meet.
+// The contrast and gamma below are what keep that from looking faded.
+void SetTextRenderStyle() {
+  blink::WebFontRenderStyle::SetAntiAlias(true);
+  blink::WebFontRenderStyle::SetSubpixelRendering(false);
+  blink::WebFontRenderStyle::SetSubpixelPositioning(true);
+  blink::WebFontRenderStyle::SetHinting(SkFontHinting::kNone);
+  blink::WebFontRenderStyle::SetAutoHint(false);
+  blink::WebFontRenderStyle::SetUseBitmaps(true);
+}
+
+// The mask gamma glyph coverage goes through, named here rather than taken
+// from skia/BUILD.gn, which gives every platform a different pair and
+// WebAssembly none. Contrast 1 and a 1.8 exponent put as much ink on the page
+// as DirectWrite did before Windows text moved to Fontations: 99.9% of it over
+// serif, sans-serif, monospace and CJK lines at 12 to 28px. Linux's own pair
+// (0.2, 1.2) left text at 95% and Skia's default at 81%.
+constexpr float kTextContrast = 1.0f;
+constexpr float kTextGamma = 1.8f;
+
 }  // namespace
 
 class ShotRuntime::MemoryConsumerRegistry : public base::MemoryConsumerRegistry {
@@ -357,6 +388,12 @@ base::expected<std::unique_ptr<ShotRuntime>, std::string> ShotRuntime::Create(
   if (!base::i18n::InitializeICU()) {
     return base::unexpected("could not initialize ICU");
   }
+  // The locale ShotPlatform::DefaultLocale() reports, not the host's. Blink
+  // takes ICU's default as the system locale, and that decides which font a
+  // Han character with no language falls back to: left to the host, the same
+  // page drew its CJK text in different fonts on a Chinese and an English
+  // Windows, and in WebAssembly by the browser's language.
+  base::i18n::SetICUDefaultLocale("en-US");
   stages.Mark("icu");
 
   // The packed resources hold blink's user-agent stylesheet, which
@@ -434,14 +471,16 @@ base::expected<std::unique_ptr<ShotRuntime>, std::string> ShotRuntime::Create(
   // Build the Windows font collection while Blink starts. The first font
   // lookup and the pool task go through the same std::call_once, so even
   // an early caller sees the isolated manager. A shared DirectWrite factory
-  // consults the OS font cache and can change glyph edges between runs.
+  // consults the OS font cache. DirectWrite only finds the fonts here:
+  // Fontations draws and measures them, as on Linux and in WebAssembly, so a
+  // page renders the same on each wherever the font files are the same.
   skia::OverrideDefaultSkFontMgrFactory([] {
     Microsoft::WRL::ComPtr<IUnknown> unknown;
     Microsoft::WRL::ComPtr<IDWriteFactory> factory;
     CHECK(SUCCEEDED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_ISOLATED,
                                         __uuidof(IDWriteFactory), &unknown)));
     CHECK(SUCCEEDED(unknown.As(&factory)));
-    return SkFontMgr_New_DirectWrite(factory.Get());
+    return MakeFontationsFontManager(SkFontMgr_New_DirectWrite(factory.Get()));
   });
   base::ThreadPool::PostTask(
       FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_BLOCKING},
@@ -449,17 +488,10 @@ base::expected<std::unique_ptr<ShotRuntime>, std::string> ShotRuntime::Create(
 #endif
 
 #if BUILDFLAG(IS_ASMJS)
-  // The host's fonts are the only ones there are, and no system setting says
-  // how to draw them. Wherever the module runs: grayscale antialiasing, and
-  // unhinted outlines at subpixel positions.
+  // The host's fonts are the only ones there are.
   skia::OverrideDefaultSkFontMgrFactory([] { return HostFontManager(); });
-  blink::WebFontRenderStyle::SetAntiAlias(true);
-  blink::WebFontRenderStyle::SetSubpixelRendering(false);
-  blink::WebFontRenderStyle::SetSubpixelPositioning(true);
-  blink::WebFontRenderStyle::SetHinting(SkFontHinting::kNone);
-  blink::WebFontRenderStyle::SetAutoHint(false);
-  blink::WebFontRenderStyle::SetUseBitmaps(true);
 #endif
+  SetTextRenderStyle();
 
   // CPU image-filter passes are independent by scanline, but Skia's default
   // executor deliberately runs every task inline.
@@ -572,8 +604,8 @@ base::expected<std::unique_ptr<ShotRuntime>, std::string> ShotRuntime::Create(
   //    four "two renders of the same page differ" demo failures were.
   //
   // So: grayscale antialiasing, fixed gamma, no pixel geometry, everywhere.
-  skia::LegacyDisplayGlobals::SetCachedParams(
-      kUnknown_SkPixelGeometry, SK_GAMMA_CONTRAST, SK_GAMMA_EXPONENT);
+  skia::LegacyDisplayGlobals::SetCachedParams(kUnknown_SkPixelGeometry,
+                                              kTextContrast, kTextGamma);
 
   // Colour bitmap glyphs, which are PNGs inside the font file.
   //
