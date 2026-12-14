@@ -9,8 +9,10 @@
 #include <string>
 
 #include "base/functional/callback_helpers.h"
+#include "base/memory/discardable_memory_allocator.h"
 #include "base/memory_coordinator/memory_consumer_registry.h"
 #include "base/types/expected.h"
+#include "build/build_config.h"
 #include "shot/shot_network.h"
 
 namespace blink {
@@ -133,8 +135,12 @@ class ShotRuntime {
   std::unique_ptr<blink::scheduler::WebThreadScheduler> main_thread_scheduler_;
   std::unique_ptr<base::ScopedMemoryConsumerRegistry<MemoryConsumerRegistry>>
       memory_consumer_registry_;
+#if BUILDFLAG(IS_ASMJS)
+  std::unique_ptr<base::DiscardableMemoryAllocator> discardable_allocator_;
+#else
   std::unique_ptr<discardable_memory::DiscardableSharedMemoryManager>
       discardable_manager_;
+#endif
   base::ScopedClosureRunner shutdown_scheduler_;
   std::unique_ptr<ShotPlatform> platform_;
   // Last, so it is the first thing torn down: the disk cache and the host

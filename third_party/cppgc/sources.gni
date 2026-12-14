@@ -98,6 +98,10 @@ if (current_cpu == "arm64") {
     "v8/src/heap/base/asm/arm64/push_registers_asm.cc",
   ]
 }
+if (current_cpu == "wasm") {
+  # Ours, not V8's: upstream has no WebAssembly host.
+  v8_heap_base_sources += [ "wasm/push_registers_wasm.cc" ]
+}
 
 v8_libbase_sources = [
   "v8/src/base/abort-mode.cc",

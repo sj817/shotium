@@ -1710,6 +1710,17 @@ component("base") {
       "stack_canary_linux.h",
     ]
   }
+  if (is_wasm) {
+    # What each platform supplies for itself, for one that is POSIX and none
+    # of the others.
+    sources += [
+      "base_paths_wasm.cc",
+      "process/memory_stubs.cc",
+      "system/sys_info_wasm.cc",
+      "threading/platform_thread_linux_base.cc",
+      "threading/platform_thread_wasm.cc",
+    ]
+  }
   if (use_partition_alloc) {
     sources += [
       "allocator/dispatcher/memory_tagging.cc",

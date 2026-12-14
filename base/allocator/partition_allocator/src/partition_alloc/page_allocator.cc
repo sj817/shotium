@@ -7,6 +7,8 @@
 #include <atomic>
 #include <bit>
 #include <cstdint>
+#include <cstdlib>
+#include <cstring>
 #include <utility>
 
 #include "partition_alloc/address_space_randomization.h"
@@ -205,6 +207,22 @@ uintptr_t AllocPagesWithAlignOffset(
   uintptr_t align_offset_mask = align - 1;
   uintptr_t align_base_mask = ~align_offset_mask;
   PA_DCHECK(!address || (address & align_offset_mask) == align_offset);
+
+#if PA_BUILDFLAG(IS_ASMJS)
+  // Linear memory cannot be mapped at a chosen address, and a block of it
+  // cannot be trimmed down to an alignment afterwards, which is how the code
+  // below gets one. Take the block from the C heap at the alignment asked for
+  // instead. No 32-bit configuration asks for an offset.
+  PA_CHECK(!align_offset);
+  void* block = nullptr;
+  if (posix_memalign(&block, align, length) != 0) {
+    return 0;
+  }
+  // A fresh mapping reads as zero, and the allocator relies on it.
+  memset(block, 0, length);
+  g_total_mapped_address_space.fetch_add(length, std::memory_order_relaxed);
+  return reinterpret_cast<uintptr_t>(block);
+#endif
 
   // If the client passed null as the address, choose a good one.
   if (!address) {

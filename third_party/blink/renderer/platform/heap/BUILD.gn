@@ -73,6 +73,13 @@ blink_platform_sources("heap") {
     "write_barrier.h",
   ]
 
+  if (is_wasm) {
+    sources += [
+      "wasm_heap_platform.cc",
+      "wasm_heap_platform.h",
+    ]
+  }
+
   public_deps = [
     # Oilpan is cppgc: blink::GarbageCollected<T> is an alias for
     # cppgc::GarbageCollected<T>. This used to arrive through //v8, which

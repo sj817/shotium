@@ -3,7 +3,6 @@
 # found in the LICENSE file.
 
 import("//build/config/shot_build.gni")
-import("//build/rust/rust_static_library.gni")
 import("//tools/grit/repack.gni")
 
 assert(!is_android && !is_ios)
@@ -348,25 +347,42 @@ shared_library("shot_node") {
   }
 }
 
-# The WebAssembly engine, built in //build/toolchain/wasm:wasm and reached
-# from the host's default toolchain through :wasm below.
+# shotium.wasm and the ES module that loads it: the same engine, entered from
+# JavaScript, for a host that cannot load a native binary.
 #
-# TODO: these two are the toolchain smoke test -- C++ calling into Rust, with
-# the Rust standard library built from source for wasm32-unknown-emscripten.
-# The engine's own entry point replaces them.
+# It is built in //build/toolchain/wasm:wasm and reached from the host's
+# default toolchain through :wasm below. See shot_wasm.cc for what differs
+# from the other entry points: one thread, and no network stack.
 if (is_wasm) {
-  rust_static_library("shot_wasm_smoke_rust") {
-    crate_root = "wasm/smoke.rs"
-    sources = [ "wasm/smoke.rs" ]
-    allow_unsafe = true
-  }
-
   executable("shot_wasm") {
     output_name = "shotium"
-    sources = [ "wasm/smoke.cc" ]
-    deps = [
-      ":shot_core",
-      ":shot_wasm_smoke_rust",
+
+    sources = [ "shot_wasm.cc" ]
+
+    deps = [ ":shot_core" ]
+
+    configs += [ "//build/config/compiler:wexit_time_destructors" ]
+
+    ldflags = [
+      # A library for its host to call into, with no main() to run.
+      "--no-entry",
+      "-sENVIRONMENT=web,worker,node",
+
+      # Layout recurses as deep as the document nests. Blink sizes its own
+      # recursion limits from the stack it finds, so this is what a deep page
+      # gets rather than what overflows.
+      "-sSTACK_SIZE=8388608",
+      "-sINITIAL_MEMORY=134217728",
+      "-sEXPORTED_FUNCTIONS=_malloc,_free",
+      "-sEXPORTED_RUNTIME_METHODS=HEAPU8,UTF8ToString,stringToUTF8,lengthBytesUTF8",
+
+      # While the port is being brought up: a function this platform has no
+      # implementation of links as a stub that aborts when it is called, so
+      # only what a capture actually reaches has to exist, and an abort names
+      # the function it happened in.
+      "-sERROR_ON_UNDEFINED_SYMBOLS=0",
+      "-sASSERTIONS=1",
+      "--profiling-funcs",
     ]
   }
 }

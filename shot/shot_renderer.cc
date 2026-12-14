@@ -1132,6 +1132,12 @@ void ShotRenderer::TearDown() {
 }
 
 void ShotRenderer::CollectDetachedPages() {
+#if BUILDFLAG(IS_ASMJS)
+  // The collection below scans the stack, and WebAssembly locals are not on
+  // it. The entry point collects instead, once a capture has returned and no
+  // frame is left to hold anything; see shot_wasm.cc.
+  return;
+#else
   blink::ThreadState* thread_state = blink::ThreadState::Current();
   if (!thread_state) {
     return;
@@ -1166,6 +1172,7 @@ void ShotRenderer::CollectDetachedPages() {
               << " used_after_kb=" << (after >> 10)
               << " external_kb=" << (external >> 10);
   }
+#endif  // BUILDFLAG(IS_ASMJS)
 }
 
 void ShotRenderer::TearDownWhenIdle() {
@@ -1375,7 +1382,15 @@ base::expected<void, std::string> ShotRenderer::WaitForLoad(
     // the last time it was measured -- proportional, so a page whose heap is
     // genuinely large pays once, and a page that only churns pays a few
     // milliseconds to stay small.
-    if ((run_lifecycle || (local_progress && rounds % 8 == 0)) && active > 0 &&
+#if BUILDFLAG(IS_ASMJS)
+    // Not in WebAssembly: this loop and its callers hold the document and its
+    // resources in locals, which a collection there cannot see.
+    constexpr bool kCollectWhileLoading = false;
+#else
+    constexpr bool kCollectWhileLoading = true;
+#endif
+    if (kCollectWhileLoading &&
+        (run_lifecycle || (local_progress && rounds % 8 == 0)) && active > 0 &&
         gc_disabled_) {
       blink::ThreadState* thread_state = blink::ThreadState::Current();
       const size_t used =

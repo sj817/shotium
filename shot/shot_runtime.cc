@@ -73,6 +73,12 @@
 #include "third_party/skia/include/ports/SkTypeface_win.h"
 #endif
 
+#if BUILDFLAG(IS_ASMJS)
+#include "base/memory/discardable_memory.h"
+#include "base/memory/raw_ptr.h"
+#include "base/task/single_thread_task_runner.h"
+#endif
+
 namespace shot {
 
 namespace {
@@ -180,6 +186,56 @@ class ShotSkiaExecutor final : public SkExecutor {
 
   scoped_refptr<State> state_;
 };
+
+#if BUILDFLAG(IS_ASMJS)
+// Discardable memory that is never discarded.
+//
+// The manager the other platforms use maps its segments from a file, and an
+// Emscripten file mapping is a private copy. Linear memory cannot be handed
+// back to anything in any case, so a purge would achieve nothing; Skia's
+// caches are bounded by the byte limits set below.
+class HeapDiscardableMemory final : public base::DiscardableMemory {
+ public:
+  HeapDiscardableMemory(size_t size, size_t* allocated)
+      : data_(std::make_unique_for_overwrite<uint8_t[]>(size)),
+        size_(size),
+        allocated_(allocated) {
+    *allocated_ += size_;
+  }
+  ~HeapDiscardableMemory() override { *allocated_ -= size_; }
+
+  // base::DiscardableMemory:
+  bool Lock() override { return true; }
+  void Unlock() override {}
+  void* data() const override { return data_.get(); }
+  void DiscardForTesting() override {}
+  base::trace_event::MemoryAllocatorDump* CreateMemoryAllocatorDump(
+      const char* name,
+      base::trace_event::ProcessMemoryDump* pmd) const override {
+    return nullptr;
+  }
+
+ private:
+  const std::unique_ptr<uint8_t[]> data_;
+  const size_t size_;
+  const raw_ptr<size_t> allocated_;
+};
+
+class HeapDiscardableMemoryAllocator final
+    : public base::DiscardableMemoryAllocator {
+ public:
+  // base::DiscardableMemoryAllocator:
+  std::unique_ptr<base::DiscardableMemory> AllocateLockedDiscardableMemory(
+      size_t size) override {
+    return std::make_unique<HeapDiscardableMemory>(size, &allocated_);
+  }
+  size_t GetBytesAllocated() const override { return allocated_; }
+  void ReleaseFreeMemory() override {}
+
+ private:
+  size_t allocated_ = 0;
+};
+#endif  // BUILDFLAG(IS_ASMJS)
 
 }  // namespace
 
@@ -357,11 +413,18 @@ base::expected<std::unique_ptr<ShotRuntime>, std::string> ShotRuntime::Create(
   // three, and 25 of the remaining threads turn out to belong to Windows
   // rather than to anything chromium started. The reason to cap it is
   // oversubscription, not bytes.
+#if BUILDFLAG(IS_ASMJS)
+  // One thread, so no pool. base::ThreadPool posts to this thread's own
+  // runner instead, which it is given below once the scheduler has made one.
+  runtime->shutdown_thread_pool_ = base::ScopedClosureRunner(base::BindOnce(
+      [] { base::ThreadPool::SetSingleThreadRunner(nullptr); }));
+#else
   constexpr size_t kMaxUnblockedTasks = 3;
   base::ThreadPoolInstance::Create("Shot");
   base::ThreadPoolInstance::Get()->Start({kMaxUnblockedTasks});
   runtime->shutdown_thread_pool_ = base::ScopedClosureRunner(
       base::BindOnce([] { base::ThreadPoolInstance::Get()->Shutdown(); }));
+#endif
   stages.Mark("thread_pool");
 
 #if BUILDFLAG(IS_WIN)
@@ -384,9 +447,13 @@ base::expected<std::unique_ptr<ShotRuntime>, std::string> ShotRuntime::Create(
 
   // CPU image-filter passes are independent by scanline, but Skia's default
   // executor deliberately runs every task inline.
+#if !BUILDFLAG(IS_ASMJS)
+  // Not for one thread: Skia's default runs each item where it is added,
+  // which is the whole of what a pool with no workers could do.
   runtime->previous_skia_executor_ = &SkExecutor::GetDefault();
   runtime->skia_executor_ = std::make_unique<ShotSkiaExecutor>();
   SkExecutor::SetDefault(runtime->skia_executor_.get());
+#endif
 
   // Mojo, before blink. Nothing here talks to another process, but blink's
   // object graph is wired with mojo types regardless: LocalFrame::Init() builds
@@ -420,9 +487,19 @@ base::expected<std::unique_ptr<ShotRuntime>, std::string> ShotRuntime::Create(
   // strict superset of what a renderer's main thread runs on.
   blink::Platform::InitializeBlink();
   stages.Mark("blink_static");
+#if BUILDFLAG(IS_ASMJS)
+  // No sockets to watch, so the default pump. Its runner is the one the
+  // pool's tasks have been waiting for.
+  runtime->main_thread_scheduler_ =
+      blink::scheduler::WebThreadScheduler::CreateMainThreadScheduler(
+          base::MessagePump::Create(base::MessagePumpType::DEFAULT));
+  base::ThreadPool::SetSingleThreadRunner(
+      base::SingleThreadTaskRunner::GetCurrentDefault());
+#else
   runtime->main_thread_scheduler_ =
       blink::scheduler::WebThreadScheduler::CreateMainThreadScheduler(
           base::MessagePump::Create(base::MessagePumpType::IO));
+#endif
   stages.Mark("scheduler");
 
   // Discardable memory, which skia's raster step needs before it needs anything
@@ -437,10 +514,17 @@ base::expected<std::unique_ptr<ShotRuntime>, std::string> ShotRuntime::Create(
   // processes -- is what this build does not use.
   runtime->memory_consumer_registry_ = std::make_unique<
       base::ScopedMemoryConsumerRegistry<MemoryConsumerRegistry>>();
+#if BUILDFLAG(IS_ASMJS)
+  runtime->discardable_allocator_ =
+      std::make_unique<HeapDiscardableMemoryAllocator>();
+  base::DiscardableMemoryAllocator::SetInstance(
+      runtime->discardable_allocator_.get());
+#else
   runtime->discardable_manager_ =
       std::make_unique<discardable_memory::DiscardableSharedMemoryManager>();
   base::DiscardableMemoryAllocator::SetInstance(
       runtime->discardable_manager_.get());
+#endif
   stages.Mark("discardable");
 
   // ~MainThreadSchedulerImpl CHECKs that Shutdown() was called, so that it
@@ -537,12 +621,16 @@ base::expected<std::unique_ptr<ShotRuntime>, std::string> ShotRuntime::Create(
   // URLRequestContextBuilder reads base::CurrentIOThread and posts to the
   // thread pool while it builds, and the disk cache backend starts opening its
   // index the moment it exists.
+#if !BUILDFLAG(IS_ASMJS)
+  // Not in WebAssembly, which has no sockets: the host supplies the bytes of
+  // whatever a document references. See shot_wasm.cc.
   auto network = ShotNetwork::Create(network_config);
   if (!network.has_value()) {
     return base::unexpected(network.error());
   }
   runtime->network_ = std::move(network).value();
   stages.Mark("network");
+#endif
   runtime->renderer_ = std::make_unique<ShotRenderer>();
 
   return runtime;

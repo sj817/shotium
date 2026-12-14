@@ -42,6 +42,7 @@
 #include "base/thread_annotations.h"
 #include "base/threading/simple_thread.h"
 #include "cc/paint/decoded_draw_image.h"
+#include "build/build_config.h"
 #include "cc/paint/discardable_image_map.h"
 #include "cc/paint/display_item_list.h"
 #include "cc/paint/draw_image.h"
@@ -3011,6 +3012,11 @@ class RasterPool {
   // Starts `work` on `count` threads. One batch at a time: Wait() for it
   // before starting the next.
   void Start(int count, Work work) {
+#if BUILDFLAG(IS_ASMJS)
+    // One thread, so no workers. Whoever waits for a strip rasters it; see
+    // where AddSlice() consumes them.
+    return;
+#endif
     // Made outside the lock: a thread runs Loop() the moment it starts, and
     // Loop() takes the lock.
     while (threads_.size() < static_cast<size_t>(count)) {
@@ -3104,10 +3110,19 @@ class StripWorker {
       int strip = slot;
       if (!job_->one_strip_per_slot) {
         base::AutoLock lock(job_->lock);
+#if BUILDFLAG(IS_ASMJS)
+        // Run by the thread that consumes the strips, which has to get back
+        // to consuming before another one is allowed.
+        if (!job_->failed && job_->next >= job_->allowed &&
+            job_->next < job_->strips) {
+          return;
+        }
+#else
         while (!job_->failed && job_->next >= job_->allowed &&
                job_->next < job_->strips) {
           job_->available.Wait();
         }
+#endif
         if (job_->failed || job_->next >= job_->strips) {
           return;
         }
@@ -3471,7 +3486,12 @@ class ImageStream::Impl {
         1, strip_budget / std::max<int64_t>(1, 2 * per_thread)));
     // The strip budget does not include decoded photos. Workers covering
     // the same photo wait on its decode while each keeps a full surface.
+#if BUILDFLAG(IS_ASMJS)
+    // The host's count says nothing about an instance with one thread.
+    const int cores = 1;
+#else
     const int cores = base::SysInfo::NumberOfProcessors();
+#endif
     const int max_threads =
         EnvInt("SHOT_RASTER_THREADS",
                photo_strips.empty() ? cores : std::min(cores, 12));
@@ -3545,9 +3565,18 @@ class ImageStream::Impl {
       std::unique_ptr<EncodedBlock> block;
       {
         base::AutoLock lock(job.lock);
+#if BUILDFLAG(IS_ASMJS)
+        // No worker is going to raster it; see RasterPool::Start().
+        if (!job.failed && !job.done[strip]) {
+          base::AutoUnlock unlock(job.lock);
+          worker.Run(0);
+        }
+        CHECK(job.failed || job.done[strip]);
+#else
         while (!job.failed && !job.done[strip]) {
           job.completed.Wait();
         }
+#endif
         if (job.failed) {
           std::string error = job.error;
           base::AutoUnlock unlock(job.lock);
@@ -3714,7 +3743,12 @@ class ImageStream::Impl {
 
   // The thread pool's foreground workers plus this thread; see
   // kMaxUnblockedTasks in shot_runtime.cc.
+#if BUILDFLAG(IS_ASMJS)
+  // No pool to hand a block to; EncodeInBlocks() waits for the ones it posts.
+  static constexpr int kMaxEncodeBlocks = 1;
+#else
   static constexpr int kMaxEncodeBlocks = 4;
+#endif
 
   base::expected<Bytes, std::string> Finish() {
     if (next_row_ != bitmap_->pixmap().height()) {

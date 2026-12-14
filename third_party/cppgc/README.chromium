@@ -43,6 +43,10 @@ refreshing this slice:
 - v8/src/base/platform/platform-posix.cc traps in OS::DebugBreak() on wasm32
   and reads the thread id from pthread_t, which is an integer there.
 
+wasm/push_registers_wasm.cc is not V8's: it stands where the per-architecture
+push_registers_asm.cc does, for a host V8 has no such file for. sources.gni
+lists it by hand, so add it back if vendor_cppgc.py regenerates that file.
+
 The other files are copied verbatim by //tools/shot/vendor_cppgc.py, which
 also generates sources.gni. Implementations for platforms other than Windows
 are not copied, and neither are tests; V8 selects those with GN conditionals
