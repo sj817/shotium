@@ -386,14 +386,18 @@ if (is_wasm) {
       "-sEXPORTED_FUNCTIONS=_malloc,_free",
       "-sEXPORTED_RUNTIME_METHODS=HEAPU8,UTF8ToString,stringToUTF8,lengthBytesUTF8",
 
-      # While the port is being brought up: a function this platform has no
-      # implementation of links as a stub that aborts when it is called, so
-      # only what a capture actually reaches has to exist, and an abort names
-      # the function it happened in.
+      # A function this platform has no implementation of links as a stub
+      # that aborts when it is called, so only what a capture reaches has to
+      # exist. What is left unresolved is what no capture reaches: watching
+      # descriptors, reading ELF headers, the font service of a desktop.
       "-sERROR_ON_UNDEFINED_SYMBOLS=0",
-      "-sASSERTIONS=1",
-      "--profiling-funcs",
     ]
+    if (shot_wasm_diagnostics) {
+      ldflags += [
+        "-sASSERTIONS=1",
+        "--profiling-funcs",
+      ]
+    }
   }
 }
 

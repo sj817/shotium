@@ -17,6 +17,11 @@ declare_args() {
   # Also generate //shot:shot_wasm in the Emscripten toolchain. Off by default
   # so a native configure never evaluates that graph.
   shot_enable_wasm = false
+
+  # Link that module so that an abort can be read: function names in the
+  # stack, and Emscripten's runtime assertions. The names alone are larger
+  # than the code.
+  shot_wasm_diagnostics = false
 }
 
 declare_args() {

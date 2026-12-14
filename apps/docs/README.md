@@ -12,6 +12,7 @@ The engine's reference documents, the images the READMEs embed, and the benchmar
 | [upstream-sync.md](upstream-sync.md) | Chromium upstream synchronization: baseline pinning, reasons against git-merge, semantic replay workflows, deliberate divergence points, and post-sync verification |
 | [upstream-sync-tool.md](upstream-sync-tool.md) | Architecture and usage guide for `pnpm upstream:sync` scoped 3-way merger tool |
 | [performance.md](performance.md) | A/B benchmarking methodology: environment isolation, adaptive sampling stopping rules, and metric interpretation |
+| [wasm.md](wasm.md) | The WebAssembly engine: its toolchain and build, what one thread and Emscripten's libc change in the engine, and the files only that build reads |
 
 Only documents that describe the current tree are kept here. The reasoning and measurements behind a change are in its commit message and pull request; one-off work logs (cutting rounds, audits, sync acceptance records) were removed and remain in `git log`.
 

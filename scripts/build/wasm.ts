@@ -3,13 +3,16 @@
 // The output directory's default toolchain is still the host's: it builds the
 // generators that run during the build. The engine is compiled in
 // //build/toolchain/wasm:wasm by the Emscripten SDK in third_party/emsdk, and
-// its outputs are out/ShotWasm/wasm/shotium.mjs and shotium.wasm.
+// its outputs are out/ShotWasm/wasm/shotium.mjs and shotium.wasm. A
+// successful build copies both to apps/wasm/dist, where the package loads
+// them from.
 //
 // Usage (from anywhere in the repository):
 //
 //   pnpm build:wasm
 //   pnpm build:wasm --jobs 16 --log out/ShotWasm/build.log
 //   pnpm build:wasm --gen-only            # does the graph still parse?
+//   pnpm build:wasm --diagnostics         # names and assertions, to debug
 //   pnpm build:wasm --target wasm/obj/shot/shot_wasm/shot_wasm.o
 //
 // A relative --log is resolved against the repository root, as build:engine
@@ -17,7 +20,7 @@
 // of fixes can cover all of them before the next pass.
 
 import {createWriteStream, existsSync} from 'node:fs';
-import {mkdir, readFile, rename, rm, writeFile} from 'node:fs/promises';
+import {copyFile, mkdir, readFile, rename, rm, stat, writeFile} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {pipeline} from 'node:stream/promises';
@@ -49,7 +52,11 @@ const cli = cac('pnpm build:wasm')
         '--log <path>',
         'where ninja output goes; a relative path is resolved against the repository root ' +
             '(default: <tmp>/shot-build-wasm.log)')
-    .option('--gen-only', 'stop after gn gen: does the graph still parse?');
+    .option('--gen-only', 'stop after gn gen: does the graph still parse?')
+    .option(
+        '--diagnostics',
+        'link with function names and runtime assertions, to read an abort; ' +
+            'more than doubles the module');
 // Without a default command cac accepts a misspelt flag silently and starts
 // the build the flag was meant to skip.
 cli.command('', 'build the WebAssembly engine').action(() => {});
@@ -148,10 +155,14 @@ class GnGenError extends Error {
 // same environment.x64 race build:engine retries; anything else is a real
 // configuration error and stops on the first attempt.
 async function gnGen(): Promise<boolean> {
+  // Rewritten only when it changes: gn regenerates for a new timestamp, and
+  // the diagnostics flag only has to relink.
   const args = path.join(root, outDir, 'args.gn');
-  if (!existsSync(args)) {
+  const wanted = 'import("//build/args/shot-wasm.gn")\n' +
+      (options.diagnostics ? 'shot_wasm_diagnostics = true\n' : '');
+  if (!existsSync(args) || await readFile(args, 'utf8') !== wanted) {
     await mkdir(path.dirname(args), {recursive: true});
-    await writeFile(args, 'import("//build/args/shot-wasm.gn")\n');
+    await writeFile(args, wanted);
   }
   try {
     await pRetry(async (attempt) => {
@@ -187,6 +198,20 @@ async function ninja(): Promise<number> {
   return result.exitCode ?? 1;
 }
 
+// The module and its loader, where apps/wasm imports them from. Copied
+// rather than read out of the build directory so the package does not depend
+// on where that is.
+async function stage(): Promise<void> {
+  const from = path.join(root, outDir, 'wasm');
+  const to = path.join(root, 'apps/wasm/dist');
+  await mkdir(to, {recursive: true});
+  for (const name of ['shotium.mjs', 'shotium.wasm']) {
+    await copyFile(path.join(from, name), path.join(to, name));
+    const {size} = await stat(path.join(to, name));
+    say(`apps/wasm/dist/${name}: ${(size / 1048576).toFixed(1)} MiB`);
+  }
+}
+
 async function main(): Promise<number> {
   if (!Number.isInteger(jobs) || jobs < 1) {
     say(pc.red(`--jobs takes a positive integer; got ${JSON.stringify(options.jobs)}`));
@@ -204,6 +229,7 @@ async function main(): Promise<number> {
   say(`log: ${log}`);
   say(`ninja exit: ${code === 0 ? pc.green('0') : pc.red(String(code))}`);
   say(formatClasses(await readFile(log, 'utf8'), {limit: 40}));
+  if (code === 0 && target === 'shot:wasm') await stage();
   return code;
 }
 

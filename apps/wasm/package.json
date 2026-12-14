@@ -1,0 +1,21 @@
+{
+  "name": "shotium-wasm",
+  "version": "0.0.0",
+  "private": true,
+  "description": "shotium as WebAssembly: the same engine for a browser Worker, Node, or any host without a native binary.",
+  "type": "module",
+  "main": "./index.mjs",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.mjs"
+    }
+  },
+  "files": [
+    "index.mjs",
+    "index.d.ts",
+    "dist/shotium.mjs",
+    "dist/shotium.wasm"
+  ]
+}
