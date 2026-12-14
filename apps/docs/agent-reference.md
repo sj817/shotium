@@ -399,6 +399,10 @@ build loop. Read the affected workflow and source action for CI changes.
   manual rebuild for what the fingerprint cannot see (a runner image, a
   toolchain the image supplies). The `resolve` job summary names the run
   each platform's engine comes from.
+- [wasm.yml](../../.github/workflows/wasm.yml) builds the WebAssembly
+  engine with its own `build-dir-wasm` and compares it page by page with
+  the Windows and Linux engines `engine.yml` provides at the same
+  fingerprint (apps/docs/wasm.md). The fingerprint excludes it.
 - `engine-<os>.yml` read every input as `inputs.*`; under `workflow_call`
   `github.event.inputs` is the caller's event and would skip every
   conditional step. The build directory is restored from the artifact

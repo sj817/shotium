@@ -53,9 +53,9 @@ and workflow behaviour must agree with the current checkout.
   outlines at subpixel positions, contrast 1 and gamma 1.8 on every platform,
   `kUnknown_SkPixelGeometry`, ICU's default locale pinned to en-US. The same
   font files then render identical pixels on Windows, Linux and in
-  WebAssembly: `pnpm verify:wasm` holds Windows to it, and a CI Linux build
-  matched every page by hand, which no workflow repeats yet. Which fonts a
-  host has still differs, and macOS still draws with CoreText.
+  WebAssembly; `wasm.yml` compares the module with both engines page by
+  page. Which fonts a host has still differs, and macOS still draws with
+  CoreText.
 - The C ABI in `shot/shot_api.h` has no Chromium headers or C++ ownership
   crossing the boundary. Free returned buffers through the matching API.
 - The published TypeScript package has zero runtime dependencies. Importing
@@ -156,7 +156,7 @@ check; they do not require an engine rebuild.
 | TypeScript package | `pnpm -C apps/typescript build`, `pnpm -C apps/typescript check:types`; native/API changes also need the relevant engine checks |
 | Benchmark harness | `pnpm -C apps/benchmark check`; use its README for actual measurements |
 | Engine, native binding, ABI or rendering | Build affected targets, then follow `verify-engine` |
-| WebAssembly engine or `apps/wasm` | `pnpm build:wasm`, then `pnpm verify:wasm` (compares with `out/Shot`'s engine) |
+| WebAssembly engine or `apps/wasm` | `pnpm build:wasm`, then `pnpm verify:wasm` (compares with `out/Shot`'s engine); `wasm.yml` compares with Windows and Linux in CI |
 | File or dependency removal | Cut skill, including `pnpm missing-inputs out/Shot` and platform checks |
 | Shared demo card | `pnpm demo:sync`, then `pnpm demo:sync --check` |
 

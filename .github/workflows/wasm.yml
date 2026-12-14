@@ -16,10 +16,6 @@ name: wasm
 # (scripts/verify/wasm.ts, apps/docs/wasm.md).
 
 on:
-  # TEMPORARY: a workflow GitHub has not seen on the default branch cannot be
-  # dispatched, so its first runs come from pushes to the branch adding it.
-  push:
-    branches: [feat/wasm]
   workflow_dispatch:
   workflow_call:
     outputs:
@@ -47,9 +43,10 @@ jobs:
   build:
     name: "build: shotium-wasm"
     runs-on: ubuntu-24.04
-    # GitHub stops a job at six hours. A cold build of the whole engine on
-    # four cores can need longer, so ninja gets less than that, and the build
-    # directory is saved whatever happened: the next run carries on from it.
+    # A cold build took 28 minutes on four cores. The limits are for a runner
+    # that stalls: ninja is stopped well inside GitHub's six hours and the
+    # build directory is saved whatever happened, so the next run carries on
+    # from it.
     timeout-minutes: 350
     outputs:
       fingerprint: ${{ steps.fingerprint.outputs.fingerprint }}

@@ -66,7 +66,11 @@ Text is the native engines' text. Every platform draws and measures with Fontati
 - ICU's default locale is en-US on every platform, so a Han character with no language falls back by the same rule whatever the host's or the browser's language.
 - `system-ui` is the family the host names with `systemFont`, or nothing. A native Windows engine reads it from the desktop: Segoe UI in English, Microsoft YaHei UI in Chinese.
 
-The comparison that holds this is a native and a WebAssembly render of every page in `shot/testdata/demos`, both Bilibili articles and a text sample, with the module given the font files the Windows engine draws those pages with: all of them identical. `pnpm verify:wasm` runs it against the Windows engine. A Linux engine from `engine-linux.yml`, given the same files through a fontconfig that lists only them and no `system-ui` family, matched all 166 pages too; that comparison was run by hand and no workflow repeats it.
+The comparison that holds this is a native and a WebAssembly render of every page in `shot/testdata/demos`, both Bilibili articles and a text sample, with the module given the font files the Windows engine draws those pages with: all of them identical. `pnpm verify:wasm` runs it against the Windows engine; `--fonts <dir>` runs it anywhere else, with the native engine given a fontconfig that lists only that directory and `system-ui` left unset, as a Linux engine leaves it.
+
+## CI
+
+[wasm.yml](../../.github/workflows/wasm.yml) builds the module on Linux and runs that comparison against the Windows and Linux engines at the same fingerprint, which `engine.yml` finds or builds. Windows uses the runner's fonts; Linux gets one directory -- the Microsoft core fonts for the families Chrome's generic ones name, Noto CJK and Noto Color Emoji -- shared by both sides. A cold build took 28 minutes on the runner's four cores. The build directory travels as `build-dir-wasm` and is saved whether or not ninja finished, so a run that stalls leaves the next one its objects. On a Linux host `build:wasm` adds `build/args/shot-wasm-linux-host.gn`: the generators are Linux programs there.
 
 ## Finding what a document needs
 
@@ -94,4 +98,4 @@ The tree is trimmed to the union of the native build graphs. A 32-bit or Emscrip
 
 ## Not done
 
-Threads, a network stack inside the module, the disk cache, a published package, and a workflow that builds the module. HEIF stays out: the native engines load the LGPL libheif as a shared library, which a single module cannot do the same way, and Chrome does not show HEIC either. Nor a workflow that compares a Linux engine with the module.
+Threads, a network stack inside the module, the disk cache, and a published package. HEIF stays out: the native engines load the LGPL libheif as a shared library, which a single module cannot do the same way, and Chrome does not show HEIC either. macOS still draws text with CoreText and is not compared.
