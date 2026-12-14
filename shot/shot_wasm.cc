@@ -19,23 +19,29 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include "base/at_exit.h"
 #include "base/command_line.h"
 #include "base/compiler_specific.h"
 #include "base/containers/span.h"
+#include "base/json/json_writer.h"
 #include "base/logging.h"
 #include "base/logging/logging_settings.h"
 #include "base/no_destructor.h"
 #include "base/run_loop.h"
 #include "shot/shot_bytes.h"
 #include "shot/shot_capture.h"
+#include "shot/shot_capture_context.h"
 #include "shot/shot_network.h"
 #include "shot/shot_request.h"
 #include "shot/shot_runtime.h"
 #include "shot/shot_wasm_fonts.h"
 #include "shot/shot_wasm_resources.h"
+#include "third_party/blink/renderer/platform/fonts/font_cache.h"
 #include "third_party/blink/renderer/platform/heap/thread_state.h"
+#include "third_party/blink/renderer/platform/wtf/text/atomic_string.h"
+#include "ui/gfx/geometry/rect.h"
 #include "url/gurl.h"
 
 namespace {
@@ -46,7 +52,12 @@ struct Engine {
   base::AtExitManager at_exit;
   std::unique_ptr<shot::ShotRuntime> runtime;
   shot::Bytes image;
+  // A tiles capture's images, in document order; `image` stays empty.
+  std::vector<shot::DeliveredTile> tiles;
   std::string error;
+  // The last capture's statistics, as JSON: StatsToValue(), which the
+  // resident worker and the C ABI also send.
+  std::string stats = "{}";
 };
 
 Engine& GetEngine() {
@@ -66,6 +77,63 @@ void CollectAtRest() {
   base::RunLoop().RunUntilIdle();
   blink::ThreadState::Current()->heap().ForceGarbageCollectionSlow(
       "shot", "between captures", cppgc::Heap::StackState::kNoHeapPointers);
+}
+
+// shotium_capture() and shotium_probe(): one request, to an image or to
+// the end of layout.
+int RunCapture(const char* request,
+               size_t request_size,
+               const char* document,
+               size_t document_size,
+               bool probe) {
+  Engine& engine = GetEngine();
+  engine.image = shot::Bytes();
+  engine.tiles.clear();
+  engine.error.clear();
+  engine.stats = "{}";
+  shot::ClearMissingHostResources();
+  if (!engine.runtime) {
+    engine.error = "the engine has not been started";
+    return -1;
+  }
+  auto parsed =
+      shot::ParseScreenshotRequest(std::string_view(request, request_size));
+  if (!parsed.has_value()) {
+    engine.error = parsed.error();
+    return -1;
+  }
+  shot::CaptureStats stats;
+  parsed->probe = probe;
+  if (probe) {
+    // How the region is sliced does not matter to a capture that stops
+    // before painting, and Capture() refuses a tiles request.
+    parsed->tile.reset();
+  }
+  std::string error;
+  if (parsed->tile.has_value() && !probe) {
+    auto tiles = shot::CaptureTiles(*engine.runtime, *parsed, &stats,
+                                    std::string(document, document_size));
+    if (tiles.has_value()) {
+      engine.tiles = std::move(tiles).value();
+    } else {
+      error = tiles.error();
+    }
+  } else {
+    auto captured = shot::Capture(*engine.runtime, *parsed, &stats,
+                                  std::string(document, document_size));
+    if (captured.has_value()) {
+      engine.image = std::move(captured->image);
+    } else {
+      error = captured.error();
+    }
+  }
+  base::JSONWriter::Write(shot::StatsToValue(stats), &engine.stats);
+  CollectAtRest();
+  if (!error.empty()) {
+    engine.error = std::move(error);
+    return -1;
+  }
+  return 0;
 }
 
 }  // namespace
@@ -103,6 +171,16 @@ EMSCRIPTEN_KEEPALIVE int shotium_start() {
 EMSCRIPTEN_KEEPALIVE int shotium_add_font(const uint8_t* data, size_t size) {
   // SAFETY: the host passes `size` readable bytes at `data`.
   return shot::AddHostFont(UNSAFE_BUFFERS(base::span(data, size)));
+}
+
+// Names the family CSS `system-ui` means: what a desktop's interface font is
+// to a native engine -- Segoe UI on Windows. Unnamed, `system-ui` matches
+// nothing and the rest of the declared stack decides. Call it before the
+// first capture; a family already resolved stays cached.
+EMSCRIPTEN_KEEPALIVE void shotium_set_system_font(const char* family,
+                                                  size_t size) {
+  blink::FontCache::SetSystemFontFamily(blink::AtomicString::FromUtf8(
+      std::string_view(family, size)));
 }
 
 // Supplies the bytes of something documents reference, under the URL they
@@ -150,29 +228,46 @@ EMSCRIPTEN_KEEPALIVE int shotium_capture(const char* request,
                                          size_t request_size,
                                          const char* document,
                                          size_t document_size) {
-  Engine& engine = GetEngine();
-  engine.image = shot::Bytes();
-  engine.error.clear();
-  shot::ClearMissingHostResources();
-  if (!engine.runtime) {
-    engine.error = "the engine has not been started";
-    return -1;
-  }
-  auto parsed =
-      shot::ParseScreenshotRequest(std::string_view(request, request_size));
-  if (!parsed.has_value()) {
-    engine.error = parsed.error();
-    return -1;
-  }
-  auto captured = shot::Capture(*engine.runtime, *parsed, nullptr,
-                                std::string(document, document_size));
-  CollectAtRest();
-  if (!captured.has_value()) {
-    engine.error = captured.error();
-    return -1;
-  }
-  engine.image = std::move(captured->image);
-  return 0;
+  return RunCapture(request, request_size, document, document_size,
+                    /*probe=*/false);
+}
+
+// shotium_capture() up to layout and no further: what the document asks for
+// is recorded for shotium_missing_url(), and no image is made. A host that
+// will supply what is missing and capture again saves the raster and encode
+// of a capture it would throw away.
+EMSCRIPTEN_KEEPALIVE int shotium_probe(const char* request,
+                                       size_t request_size,
+                                       const char* document,
+                                       size_t document_size) {
+  return RunCapture(request, request_size, document, document_size,
+                    /*probe=*/true);
+}
+
+// A request with `tile` set is captured as tiles: shotium_tile_count() of
+// them, each with its region in CSS pixels of the document and its own
+// encoded image, valid until the next call.
+EMSCRIPTEN_KEEPALIVE size_t shotium_tile_count() {
+  return GetEngine().tiles.size();
+}
+
+// x, y, width and height of tile `index`, into `out`.
+EMSCRIPTEN_KEEPALIVE void shotium_tile_region(size_t index, int32_t* out) {
+  const gfx::Rect& region = GetEngine().tiles.at(index).region;
+  // SAFETY: the host passes four writable int32_t at `out`.
+  auto values = UNSAFE_BUFFERS(base::span(out, 4u));
+  values[0] = region.x();
+  values[1] = region.y();
+  values[2] = region.width();
+  values[3] = region.height();
+}
+
+EMSCRIPTEN_KEEPALIVE const uint8_t* shotium_tile_data(size_t index) {
+  return GetEngine().tiles.at(index).image.data();
+}
+
+EMSCRIPTEN_KEEPALIVE size_t shotium_tile_size(size_t index) {
+  return GetEngine().tiles.at(index).image.size();
 }
 
 EMSCRIPTEN_KEEPALIVE const uint8_t* shotium_image_data() {
@@ -181,6 +276,12 @@ EMSCRIPTEN_KEEPALIVE const uint8_t* shotium_image_data() {
 
 EMSCRIPTEN_KEEPALIVE size_t shotium_image_size() {
   return GetEngine().image.size();
+}
+
+// The last capture's statistics as a JSON object, failed or not: the Node
+// package's `stats`, the same names. Valid until the next call.
+EMSCRIPTEN_KEEPALIVE const char* shotium_stats() {
+  return GetEngine().stats.c_str();
 }
 
 // The message of the last failure, valid until the next call.

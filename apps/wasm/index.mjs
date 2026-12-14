@@ -57,15 +57,37 @@ function toDocument(html) {
 
 class Shotium {
   #module;
+  // Set once the module has trapped or aborted: its memory is in whatever
+  // state the failure left, so nothing more is asked of it.
+  #failure = null;
 
   constructor(module) {
     this.#module = module;
   }
 
+  // Calls into the module. A WebAssembly trap -- an abort from a path the
+  // module has no implementation for, running out of memory -- ends the
+  // instance; the error says so, and so does every call after it.
+  #call(fn) {
+    if (this.#failure) {
+      throw new Error(`shotium: this instance stopped (${this.#failure}); create a new one`);
+    }
+    try {
+      return fn(this.#module);
+    } catch (error) {
+      if (error instanceof WebAssembly.RuntimeError) {
+        this.#failure = error.message;
+        throw new Error(`shotium: the engine stopped (${error.message}); create a new instance`, {cause: error});
+      }
+      throw error;
+    }
+  }
+
   // Copies `bytes` into the instance, runs `use(pointer, length)`, frees them.
-  #with(bytes, use) {
-    const module = this.#module;
-    const pointer = module._malloc(bytes.length || 1);
+  // Pointers come back from the module as signed 32-bit numbers; the module
+  // can address 4 GB, so each is read back as unsigned (>>> 0).
+  #with(module, bytes, use) {
+    const pointer = module._malloc(bytes.length || 1) >>> 0;
     try {
       module.HEAPU8.set(bytes, pointer);
       return use(pointer, bytes.length);
@@ -74,11 +96,11 @@ class Shotium {
     }
   }
 
-  // Adds a font file or collection. Returns how many faces it held; the first
-  // font added is the one a generic family falls back to.
+  // Adds a font file or collection. Returns how many faces it held, a
+  // variable font counting each named instance.
   addFont(bytes) {
-    const faces = this.#with(toBytes(bytes, 'a font'),
-        (pointer, length) => this.#module._shotium_add_font(pointer, length));
+    const faces = this.#call((module) => this.#with(module, toBytes(bytes, 'a font'),
+        (pointer, length) => module._shotium_add_font(pointer, length)));
     if (!faces) throw new Error('shotium: those bytes are not a font');
     return faces;
   }
@@ -86,59 +108,122 @@ class Shotium {
   // Supplies what documents reference at `url`. `contentType` is the header
   // it would be served with; without one it is guessed from the URL.
   addResource(url, bytes, contentType = '') {
-    const module = this.#module;
-    this.#with(encoder.encode(String(url)), (urlPointer, urlLength) =>
-        this.#with(encoder.encode(contentType), (typePointer, typeLength) =>
-            this.#with(toBytes(bytes, 'a resource'), (pointer, length) =>
-                module._shotium_add_resource(
-                    urlPointer, urlLength, typePointer, typeLength, pointer, length))));
+    const data = toBytes(bytes, 'a resource');
+    this.#call((module) =>
+        this.#with(module, encoder.encode(String(url)), (urlPointer, urlLength) =>
+            this.#with(module, encoder.encode(contentType), (typePointer, typeLength) =>
+                this.#with(module, data, (pointer, length) =>
+                    module._shotium_add_resource(
+                        urlPointer, urlLength, typePointer, typeLength, pointer, length)))));
   }
 
   clearResources() {
-    this.#module._shotium_clear_resources();
+    this.#call((module) => module._shotium_clear_resources());
+  }
+
+  // Runs one engine entry (capture or probe) on a document, then `read`s the
+  // result out of the module before anything else can call into it.
+  #run(entry, html, options, read) {
+    const request = toRequest(options);
+    const document = toDocument(html);
+    return this.#call((module) => {
+      const code = this.#with(module, request, (requestPointer, requestLength) =>
+          this.#with(module, document, (documentPointer, documentLength) =>
+              module[entry](requestPointer, requestLength, documentPointer, documentLength)));
+      if (code !== 0) {
+        throw new Error(`shotium: ${module.UTF8ToString(module._shotium_error())}`);
+      }
+      const missing = [];
+      for (let index = 0; index < module._shotium_missing_count(); index++) {
+        missing.push(module.UTF8ToString(module._shotium_missing_url(index)));
+      }
+      const stats = JSON.parse(module.UTF8ToString(module._shotium_stats()));
+      return {...read(module), missing, stats};
+    });
   }
 
   // Renders `html` with what the instance has been given. Returns the encoded
-  // image and the URLs the document asked for that had not been supplied.
+  // image, the URLs the document asked for that had not been supplied, and
+  // the capture's statistics: the Node package's `stats`, the same names.
   screenshot(html, options = {}) {
-    const module = this.#module;
-    const code = this.#with(toRequest(options), (request, requestLength) =>
-        this.#with(toDocument(html), (document, documentLength) =>
-            module._shotium_capture(request, requestLength, document, documentLength)));
-    if (code !== 0) {
-      throw new Error(`shotium: ${module.UTF8ToString(module._shotium_error())}`);
+    if (options.tile !== undefined) {
+      throw new TypeError('shotium: a request with "tile" is answered by screenshotTiles()');
     }
-    const data = module._shotium_image_data();
-    const image = module.HEAPU8.slice(data, data + module._shotium_image_size());
-    const missing = [];
-    for (let index = 0; index < module._shotium_missing_count(); index++) {
-      missing.push(module.UTF8ToString(module._shotium_missing_url(index)));
+    return this.#run('_shotium_capture', html, options, (module) => {
+      const data = module._shotium_image_data() >>> 0;
+      return {image: module.HEAPU8.slice(data, data + (module._shotium_image_size() >>> 0))};
+    });
+  }
+
+  // The region in slices of at most `options.tile.height` CSS pixels, each
+  // encoded on its own, in document order, from one load and layout: the
+  // Node package's screenshotTiles().
+  screenshotTiles(html, options = {}) {
+    if (!(options.tile?.height > 0)) {
+      throw new TypeError('shotium: screenshotTiles() needs tile.height');
     }
-    return {image, missing};
+    return this.#run('_shotium_capture', html, options, (module) => {
+      const tiles = [];
+      const region = module._malloc(16) >>> 0;
+      try {
+        for (let index = 0; index < module._shotium_tile_count(); index++) {
+          module._shotium_tile_region(index, region);
+          const [x, y, width, height] = new Int32Array(module.HEAPU8.buffer, region, 4);
+          const data = module._shotium_tile_data(index) >>> 0;
+          const image = module.HEAPU8.slice(data, data + (module._shotium_tile_size(index) >>> 0));
+          tiles.push({x, y, width, height, image});
+        }
+      } finally {
+        module._free(region);
+      }
+      return {tiles};
+    });
   }
 
   // screenshot(), fetching what the document turns out to need and capturing
   // again until nothing new is asked for. `options.fetch` replaces the global
   // fetch. A resource that cannot be fetched stays in `missing` and the image
   // is returned without it, as a browser leaves a broken image.
-  async render(html, options = {}) {
+  //
+  // The rounds that only find out what is missing stop once the document is
+  // laid out, without drawing it; the image is made once everything found
+  // has been supplied, and again only if that capture asks for more.
+  render(html, options = {}) {
+    return this.#fetchAndCapture(html, options, () => this.screenshot(html, options));
+  }
+
+  // screenshotTiles() with render()'s fetching.
+  renderTiles(html, options = {}) {
+    return this.#fetchAndCapture(html, options, () => this.screenshotTiles(html, options));
+  }
+
+  async #fetchAndCapture(html, options, capture) {
     const fetcher = options.fetch ?? globalThis.fetch;
     const failed = new Set();
-    let result;
-    for (let round = 0; round < MAX_ROUNDS; round++) {
-      result = this.screenshot(html, options);
-      const wanted = result.missing.filter((url) => !failed.has(url));
-      if (!wanted.length || !fetcher) break;
+    const supply = async (missing) => {
+      const wanted = missing.filter((url) => !failed.has(url));
+      if (!wanted.length || !fetcher) return false;
       await Promise.all(wanted.map(async (url) => {
         try {
           const response = await fetcher(url);
           if (!response.ok) throw new Error(String(response.status));
           this.addResource(url, await response.arrayBuffer(),
               response.headers.get('content-type') ?? '');
-        } catch {
+        } catch (error) {
+          if (this.#failure) throw error;
           failed.add(url);
         }
       }));
+      return true;
+    };
+    for (let round = 0; round < MAX_ROUNDS; round++) {
+      const {missing} = this.#run('_shotium_probe', html, options, () => ({}));
+      if (!await supply(missing)) break;
+    }
+    let result;
+    for (let round = 0; round < MAX_ROUNDS; round++) {
+      result = capture();
+      if (!await supply(result.missing)) break;
     }
     return result;
   }
@@ -146,8 +231,9 @@ class Shotium {
 
 // Loads the module and starts the engine. `wasm` is the compiled module's
 // bytes or a URL for them; by default shotium.wasm is fetched from beside the
-// loader. Blink starts once per instance, so keep the result and reuse it.
-export async function createShotium({wasm, fonts = []} = {}) {
+// loader. `systemFont` is the family CSS `system-ui` means. Blink starts once
+// per instance, so keep the result and reuse it.
+export async function createShotium({wasm, fonts = [], systemFont} = {}) {
   const settings = {};
   if (wasm instanceof ArrayBuffer || ArrayBuffer.isView(wasm)) {
     settings.wasmBinary = wasm;
@@ -159,6 +245,13 @@ export async function createShotium({wasm, fonts = []} = {}) {
     throw new Error(`shotium: ${module.UTF8ToString(module._shotium_error())}`);
   }
   const shotium = new Shotium(module);
+  if (systemFont !== undefined) {
+    const name = encoder.encode(String(systemFont));
+    const pointer = module._malloc(name.length || 1) >>> 0;
+    module.HEAPU8.set(name, pointer);
+    module._shotium_set_system_font(pointer, name.length);
+    module._free(pointer);
+  }
   for (const font of fonts) shotium.addFont(font);
   return shotium;
 }

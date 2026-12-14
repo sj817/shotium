@@ -112,6 +112,13 @@ struct ScreenshotRequest {
   // its caller that a document may read the filesystem it is being rendered on;
   // the CLI turns it on for the file it was pointed at.
   bool allow_file_access = false;
+
+  // Not on the wire. Load, style and lay the document out as the capture
+  // would -- the region resolved and the viewport resized -- and stop before
+  // painting: no image. The WebAssembly host uses it to find what a document
+  // references without paying to raster and encode a page it will capture
+  // again once it has supplied those bytes.
+  bool probe = false;
 };
 
 // Parses one request. The error is the message the caller sees, so it names the

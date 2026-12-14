@@ -493,8 +493,15 @@ void ProvideParkingFile() {
 }
 
 bool ParkImagesEnabled() {
+#if BUILDFLAG(IS_ASMJS)
+  // There the file is Emscripten's in-memory file system: the bytes stay in
+  // the process, copied into a JS array that grows by copying, and the write
+  // a native engine does on a pool thread lands on the only thread.
+  return false;
+#else
   static const bool enabled = EnvInt("SHOT_PARK_IMAGES", 1) != 0;
   return enabled;
+#endif
 }
 
 // Logs where the process's memory is at `stage`, in MB, when SHOT_PROFILE is
@@ -2347,6 +2354,9 @@ base::expected<void, std::string> ShotRenderer::RenderDocument(
     stats->lifecycle = base::TimeTicks::Now() - lifecycle_started;
   }
   LogMemoryStage("lifecycle");
+  if (request.probe) {
+    return base::ok();
+  }
 
   // Where the pixels come from and where they go.
   //

@@ -5,19 +5,19 @@
 //   pnpm verify:wasm                      # compared with out/Shot's engine
 //   pnpm verify:wasm --native <exe>       # ... or with another one
 //   pnpm verify:wasm --skip-native        # the module on its own
+//   pnpm verify:wasm --no-fixtures        # without the whole-suite comparison
 //
 // Where a native engine is available the same markup goes through both and
-// the decoded pixels are compared. Everything a document needs is inside it,
-// as data: URLs, so neither side reads a font or a file of its own.
-//
-// What must match exactly and what may differ by a little is stated per
-// check. Shapes are drawn by the same portable Skia code on both sides.
-// Text is not held to the native image: a native engine draws with the
-// rendering settings of its platform, and the module has one setting
-// everywhere; see shot_runtime.cc.
+// the decoded pixels must be identical: both draw text with Fontations under
+// one setting and raster through the same SSE2 code (apps/docs/wasm.md).
+// The first checks need nothing but what their documents carry as data:
+// URLs. The fixture comparison renders every page in shot/testdata/demos,
+// both Bilibili articles and a text sample, giving the module the font files
+// the Windows engine draws them with; it runs on Windows only, where those
+// files are.
 
 import assert from 'node:assert/strict';
-import {existsSync, readFileSync} from 'node:fs';
+import {existsSync, readdirSync, readFileSync} from 'node:fs';
 import {mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -26,13 +26,15 @@ import {pathToFileURL} from 'node:url';
 import {cac} from 'cac';
 import {execa} from 'execa';
 import pc from 'picocolors';
+import sharp from 'sharp';
 
 import {decodePng, measure, pixel, type Image} from '../lib/png.ts';
 import {exeName, resolve} from '../lib/repo.ts';
 
 const cli = cac('pnpm verify:wasm')
     .option('--native <exe>', 'engine to compare with', {default: `out/Shot/${exeName}`})
-    .option('--skip-native', 'check the module on its own');
+    .option('--skip-native', 'check the module on its own')
+    .option('--no-fixtures', 'skip comparing every test page with the native engine');
 cli.command('', 'check the WebAssembly engine').action(() => {});
 cli.help();
 const {options} = cli.parse();
@@ -101,6 +103,138 @@ async function check(name: string, run: () => Promise<string>|string): Promise<v
 }
 
 let scratch = '';
+
+// The font files the Windows engine draws the test pages with: Chrome's
+// generic families first (the first font is also what an unknown family
+// falls back to), then what Windows' fallback tables name for the scripts
+// the pages use.
+const WINDOWS_FONTS = [
+  'times.ttf', 'timesbd.ttf', 'timesi.ttf', 'timesbi.ttf',
+  'arial.ttf', 'arialbd.ttf', 'ariali.ttf', 'arialbi.ttf',
+  'cour.ttf', 'courbd.ttf', 'couri.ttf', 'courbi.ttf',
+  'segoeui.ttf', 'segoeuib.ttf', 'segoeuii.ttf', 'segoeuiz.ttf',
+  'msyh.ttc', 'msyhbd.ttc', 'malgun.ttf', 'malgunbd.ttf', 'seguiemj.ttf',
+  'meiryo.ttc', 'meiryob.ttc', 'msgothic.ttc', 'simsun.ttc', 'msjh.ttc',
+  'YuGothR.ttc', 'YuGothB.ttc', 'seguisym.ttf', 'Nirmala.ttc', 'ebrima.ttf',
+  'tahoma.ttf', 'micross.ttf', 'pala.ttf', 'NotoSansSC-VF.ttf', 'NotoSerifSC-VF.ttf',
+  'SimsunExtG.ttf',
+];
+
+// What `system-ui` is to the native engine: the desktop's menu font, which
+// is what Blink reads on Windows.
+async function windowsMenuFont(): Promise<string> {
+  const {stdout} = await execa('powershell.exe', ['-NoProfile', '-Command',
+    'Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SystemInformation]::MenuFont.Name']);
+  return stdout.trim();
+}
+
+// Every demo page, both Bilibili articles and a text sample, through both
+// engines; every one must decode to the same pixels.
+async function compareFixtures(exe: string): Promise<void> {
+  const testdata = resolve('shot/testdata');
+  const fontsDir = path.join(process.env.SystemRoot ?? String.raw`C:\Windows`, 'Fonts');
+  const fonts = WINDOWS_FONTS.map((f) => path.join(fontsDir, f)).filter(existsSync).map((f) => readFileSync(f));
+  const systemFont = await windowsMenuFont();
+  const {createShotium} = await import(pathToFileURL(packageEntry).href);
+  const shotium = await createShotium({fonts, systemFont});
+
+  const textSample = path.join(scratch, 'text.html');
+  await writeFile(textSample, `<!doctype html><meta charset="utf-8"><style>body{margin:8px;color:#111}p{margin:0 0 6px;white-space:nowrap}</style>` +
+      [12, 14, 16, 20, 28].map((px) => ['serif', 'sans-serif', 'monospace', '"Microsoft YaHei",sans-serif'].map((family) =>
+          `<p style="font:${px}px ${family}">The quick brown fox jumps 0123 敏捷的棕色狐狸</p>`).join('')).join(''));
+  const pages: {name: string; file: string; url: string; width: number; height: number; fullPage?: boolean}[] = [];
+  for (const f of readdirSync(path.join(testdata, 'demos')).filter((f) => f.endsWith('.html')).sort()) {
+    pages.push({name: `demos/${f}`, file: path.join(testdata, 'demos', f), url: `http://shot.test/demos/${f}`, width: 400, height: 200});
+  }
+  for (const id of ['1788403871415', '1788434008828']) {
+    pages.push({name: `bilibili/${id}`, file: path.join(testdata, 'bilibili', `${id}.html`),
+                url: `http://shot.test/bilibili/${id}.html`, width: 1440, height: 900, fullPage: true});
+  }
+  pages.push({name: 'text sample', file: textSample, url: 'http://shot.test/text.html', width: 900, height: 900});
+
+  const fromDisk = async (url: string): Promise<Response> => {
+    const file = path.join(testdata, decodeURIComponent(new URL(url).pathname));
+    return existsSync(file) ? new Response(readFileSync(file)) : new Response(null, {status: 404});
+  };
+  await check(`every test page matches the native engine (system-ui: ${systemFont})`, async () => {
+    const differing: string[] = [];
+    for (const page of pages) {
+      const out = path.join(scratch, 'fixture.png');
+      await execa(exe, ['--file', page.file, '--width', String(page.width), '--height', String(page.height),
+                        '-o', out, ...(page.fullPage ? ['--full-page'] : [])]);
+      const {image} = await shotium.render(readFileSync(page.file), {
+        file: page.url, fetch: fromDisk, viewport: {width: page.width, height: page.height}, fullPage: !!page.fullPage,
+      });
+      const result = measure(decodePng(await readFile(out)), decodePng(Buffer.from(image)));
+      if (result.kind !== 'diff' || result.moved !== 0) {
+        differing.push(`${page.name}: ${result.kind === 'diff' ? `${result.moved} px, worst ${result.worst}` : result.kind}`);
+      }
+    }
+    assert.deepEqual(differing, [], differing.join('; '));
+    return `${pages.length} pages, ${fonts.length} font files`;
+  });
+
+  // The options a capture can take, on one page with text, shadows, a
+  // gradient and transforms. The lossy formats are compared decoded: the
+  // encoders are the same code, so the pixels must be too.
+  const card = path.join(testdata, 'demos', 'combination-stress.html');
+  const cardUrl = 'http://shot.test/demos/combination-stress.html';
+  const variants: {name: string; flags: string[]; options: Record<string, unknown>}[] = [
+    {name: 'scale 2', flags: ['--scale', '2'], options: {scale: 2}},
+    {name: 'jpeg', flags: ['--type', 'jpeg', '--quality', '80'], options: {type: 'jpeg', quality: 80}},
+    {name: 'webp', flags: ['--type', 'webp', '--quality', '80'], options: {type: 'webp', quality: 80}},
+    {name: 'selector', flags: ['--selector', '.card'], options: {selector: '.card'}},
+    {name: 'omitBackground', flags: ['--omit-background'], options: {omitBackground: true}},
+  ];
+  await check('capture options match the native engine', async () => {
+    const differing: string[] = [];
+    for (const variant of variants) {
+      const out = path.join(scratch, 'variant.img');
+      await execa(exe, ['--file', card, '--width', '400', '--height', '200', '-o', out, ...variant.flags]);
+      const {image} = await shotium.render(readFileSync(card), {
+        file: cardUrl, fetch: fromDisk, viewport: {width: 400, height: 200}, ...variant.options,
+      });
+      const want = await decodeImage(await readFile(out));
+      const got = await decodeImage(Buffer.from(image));
+      const result = measure(want, got);
+      const alpha = result.kind === 'diff' && !want.data.every((v, i) => i % 4 !== 3 || v === got.data[i]);
+      if (result.kind !== 'diff' || result.moved !== 0 || alpha) {
+        differing.push(`${variant.name}: ${result.kind === 'diff' ? `${result.moved} px${alpha ? ' and alpha' : ''}` : result.kind}`);
+      }
+    }
+    assert.deepEqual(differing, [], differing.join('; '));
+    return variants.map((variant) => variant.name).join(', ');
+  });
+
+  await check('tiles match the native engine', async () => {
+    const article = path.join(testdata, 'bilibili', '1788403871415.html');
+    const pattern = path.join(scratch, 'tile-{n}.png');
+    await execa(exe, ['--file', article, '--width', '1440', '--height', '900', '--full-page',
+                      '--tile-height', '8000', '-o', pattern]);
+    const {tiles} = await shotium.renderTiles(readFileSync(article), {
+      file: 'http://shot.test/bilibili/1788403871415.html', fetch: fromDisk,
+      viewport: {width: 1440, height: 900}, fullPage: true, tile: {height: 8000},
+    });
+    let y = 0;
+    for (const [index, tile] of tiles.entries()) {
+      assert.deepEqual([tile.x, tile.y, tile.width], [0, y, 1440], `tile ${index + 1} region`);
+      y += tile.height;
+      const result = measure(decodePng(await readFile(pattern.replace('{n}', String(index + 1)))),
+                             decodePng(Buffer.from(tile.image)));
+      assert.ok(result.kind === 'diff' && result.moved === 0, `tile ${index + 1}: ${JSON.stringify(result)}`);
+    }
+    assert.ok(!existsSync(pattern.replace('{n}', String(tiles.length + 1))), 'the native engine wrote more tiles');
+    return `${tiles.length} tiles, ${y} px`;
+  });
+}
+
+// PNG through the repository's decoder; JPEG and WebP through sharp, which
+// the scripts already depend on.
+async function decodeImage(bytes: Buffer): Promise<Image> {
+  if (bytes.subarray(1, 4).toString('latin1') === 'PNG') return decodePng(bytes);
+  const {data, info} = await sharp(bytes).ensureAlpha().raw().toBuffer({resolveWithObject: true});
+  return {width: info.width, height: info.height, data};
+}
 async function nativePng(html: string): Promise<Image> {
   const out = path.join(scratch, 'native.png');
   await execa(native!, [
@@ -191,22 +325,26 @@ try {
     await check('decoded images match the native engine', async () => {
       const webp = shoot(shapes, {type: 'webp', quality: 90}).image;
       const html = images(webp);
-      const {moved, worst, note} = distance(
+      const {moved, note} = distance(
           decodePng(Buffer.from(shoot(html).image)), await nativePng(html));
-      // The native decoders use SIMD where this one is scalar; a channel may
-      // round the other way, and nothing more than that.
-      assert.ok(worst <= 2, note);
-      return moved ? note : 'exact';
-    });
-
-    await check('a web font lays out as the native engine does', async () => {
-      const {worst, note} = distance(
-          decodePng(Buffer.from(shoot(text).image)), await nativePng(text));
-      // Ahem is squares on the pixel grid, so platform antialiasing cannot
-      // tell the two apart; a difference here is a difference in layout.
-      assert.ok(worst <= 2, note);
+      assert.equal(moved, 0, note);
       return note;
     });
+
+    await check('a web font renders as the native engine does', async () => {
+      const {moved, note} = distance(
+          decodePng(Buffer.from(shoot(text).image)), await nativePng(text));
+      assert.equal(moved, 0, note);
+      return note;
+    });
+
+    if (options.fixtures === false) {
+      console.log(pc.yellow('skipped: the fixture comparison (--no-fixtures)'));
+    } else if (process.platform !== 'win32') {
+      console.log(pc.yellow('skipped: the fixture comparison, which needs the Windows fonts'));
+    } else {
+      await compareFixtures(native);
+    }
   } else {
     console.log(pc.yellow('skipped: the comparisons with a native engine'));
   }

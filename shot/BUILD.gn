@@ -391,6 +391,9 @@ if (is_wasm) {
       # gets rather than what overflows.
       "-sSTACK_SIZE=8388608",
       "-sINITIAL_MEMORY=134217728",
+      # All that wasm32 can address. ALLOW_MEMORY_GROWTH alone stops at 2 GB,
+      # which a long page at a high scale can reach.
+      "-sMAXIMUM_MEMORY=4GB",
       "-sEXPORTED_FUNCTIONS=_malloc,_free",
       "-sEXPORTED_RUNTIME_METHODS=HEAPU8,UTF8ToString,stringToUTF8,lengthBytesUTF8",
 
@@ -399,6 +402,11 @@ if (is_wasm) {
       # exist. What is left unresolved is what no capture reaches: watching
       # descriptors, reading ELF headers, the font service of a desktop.
       "-sERROR_ON_UNDEFINED_SYMBOLS=0",
+
+      # emcc links at -O0 unless told otherwise, which skips binaryen's
+      # whole-module optimiser. -O2 runs it; it keeps IEEE semantics, so the
+      # pixels are the same.
+      "-O2",
     ]
     if (shot_wasm_diagnostics) {
       ldflags += [

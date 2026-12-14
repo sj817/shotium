@@ -2,9 +2,9 @@
 
 [English](README.md)
 
-把 shotium 引擎编译成 WebAssembly：Blink 排版，Skia 绘制，跑在浏览器 Worker、Node，或者任何有 WebAssembly 但加载不了原生二进制的宿主里。它和原生包是同一个引擎，图形、图片和网页字体渲染出来的像素一致。
+把 shotium 引擎编译成 WebAssembly：Blink 排版，Skia 绘制，跑在浏览器 Worker、Node，或者任何有 WebAssembly 但加载不了原生二进制的宿主里。它和原生包是同一个引擎。只要字体文件相同，它渲染出的像素就和 Windows 原生引擎一样：引擎自带的全部参照测试页，以及两篇四万多像素高的长文，逐像素比对完全一致。
 
-模块只有一个线程，不需要 `SharedArrayBuffer`，页面不必做跨源隔离就能用。
+模块只有一个线程，不需要 `SharedArrayBuffer`，页面不必做跨源隔离就能用。它需要 WebAssembly SIMD：Chrome 和 Edge 91、Firefox 89、Safari 16.4、Node 16.4 及以上版本。
 
 这个目录还没有发布。先构建模块，再导入 `index.mjs`。
 
@@ -33,10 +33,11 @@ const {image} = await shotium.render('<h1>Hello</h1>', {viewport: {width: 600, h
 | 字体 | 系统字体 | 只有 `addFont()` 给进来的 |
 | 子资源 | 走网络获取 | 用 `addResource()` 提供，或者交给 `render()` 去取 |
 | 线程 | 光栅和编码有线程池 | 一个 |
+| HEIC/HEIF 图片 | 通过系统里的 libheif 解码 | 不解码：libheif 是 LGPL 许可，而且 Chrome 本身也不显示 HEIC |
 
-**字体。** 第一个添加的字体是默认字体：`sans-serif` 等通用字体族，以及没人添加过的字体族，都落到它上面。文档指定的字体里没有的字符，会按添加顺序到所有字体里去找。先加一个拉丁字体，再加一个中日韩字体，混排文字的回退方式就和桌面上一样。
+**字体。** 字体族可以用它字体文件里的任何一个名字找到，本地化的名字也算（`微软雅黑` 和 `Microsoft YaHei` 都行）；可变字体的每个命名实例都单独算一个字面，和桌面系统列出它们的方式一样。通用字体族的含义和 Chrome 相同：`serif` 是 Times New Roman，`sans-serif` 是 Arial，`monospace` 是 Courier New；这些字体没有添加时，由第一个添加的字体顶替。`system-ui` 指向 `systemFont` 给的字体族，不给就不匹配任何字体。文档的字体里都没有的字符，按 Windows 的方式去找：先找 Windows 为这种文字指定的字体族，再按添加顺序在所有字体里找。
 
-**子资源。** 对 WebAssembly 的同步调用没法等宿主，所以渲染需要的东西要提前给。`screenshot()` 用已经提供的资源渲染，并返回文档请求了但没找到的 URL。`render()` 替你做完这件事：它用 `fetch` 取回这些 URL，提供给引擎，然后重新渲染，直到不再有新的请求。取不回来的会留在 `missing` 里。
+**子资源。** 对 WebAssembly 的同步调用没法等宿主，所以渲染需要的东西要提前给。`screenshot()` 用已经提供的资源渲染，并返回文档请求了但没找到的 URL。`render()` 替你做完这件事：它先只排版、不绘制，看文档请求了哪些资源，用 `fetch` 取回来交给引擎；如此重复，直到不再有新的请求，最后只截一次图。取不回来的会留在 `missing` 里。
 
 `data:` URL 不需要这些，它们直接就地解码。
 
@@ -45,19 +46,26 @@ const {image} = await shotium.render('<h1>Hello</h1>', {viewport: {width: 600, h
 ## 接口
 
 ```ts
-createShotium(options?: {wasm?: Bytes | string | URL, fonts?: Bytes[]}): Promise<Shotium>
+createShotium(options?: {wasm?: Bytes | string | URL, fonts?: Bytes[], systemFont?: string}): Promise<Shotium>
 ```
 
 - `wasm`：编译好的模块字节，或者它的 URL。默认从加载器旁边加载 `shotium.wasm`。
 - `fonts`：第一次渲染前要添加的字体。
+- `systemFont`：CSS `system-ui` 指向的字体族，也就是原生引擎从桌面系统读到的界面字体：英文 Windows 上是 `'Segoe UI'`，中文 Windows 上是 `'Microsoft YaHei UI'`。
 
 ```ts
 shotium.addFont(bytes): number
 shotium.addResource(url, bytes, contentType?): void
 shotium.clearResources(): void
-shotium.screenshot(html, options?): {image: Uint8Array, missing: string[]}
-shotium.render(html, options?): Promise<{image: Uint8Array, missing: string[]}>
+shotium.screenshot(html, options?): {image: Uint8Array, missing: string[], stats: CaptureStats}
+shotium.render(html, options?): Promise<{image: Uint8Array, missing: string[], stats: CaptureStats}>
+shotium.screenshotTiles(html, options): {tiles: Tile[], missing: string[], stats: CaptureStats}
+shotium.renderTiles(html, options): Promise<{tiles: Tile[], missing: string[], stats: CaptureStats}>
 ```
+
+`stats` 和 Node 包的一样：请求数、字节数，以及各阶段的毫秒数。分块方法对应 Node 包的 `screenshotTiles()`：用 `options.tile.height` 把截图区域切成多块，每块最多 32,000 CSS 像素高，各自单独编码；`x`、`y`、`width`、`height` 是这一块在文档里的位置，单位是 CSS 像素。所有分块来自同一次加载和排版。
+
+模块最多可以用到 4 GB 内存。如果它出了致命错误（内存耗尽，或者走到了少数几条没有实现的代码路径），这次调用会抛出异常，这个实例之后的所有调用也都会抛出异常；这时需要新建一个实例。
 
 `options` 就是 Node 包的 [`ScreenshotOptions`](../typescript/README.zh.md)，名字和默认值都一样：`type`、`quality`、`scale`、`fullPage`、`selector`、`clip`、`omitBackground`、`viewport`、`pageGotoParams`。这里的 `file` 是文档的 URL，相对引用按它解析，引擎不会去获取它；默认是 `http://localhost/`。涉及文件系统或网络的选项（`path`、`cache`、`headers`、`allowFileAccess`）会被拒绝。`render()` 另外接受 `fetch`，用来替换全局的 `fetch`。
 
@@ -71,6 +79,10 @@ node apps/wasm/demo/serve.mjs      # http://localhost:8787/demo/
 
 ## 体积
 
-模块 32.4 MiB，gzip 后 10.9 MiB，Brotli 后 8.9 MiB。还没有做过体积优化：链接时没有用 `wasm-opt`，也没有开 LTO。
+模块 25.6 MiB，gzip 后 10.2 MiB，Brotli 后 7.8 MiB。
+
+## 速度
+
+单线程，在一台 x64 台式机上用 Node 24 测：引擎启动约 120 ms；800×600 的卡片热渲染 16 ms；`shot/testdata` 里的两篇 bilibili 长文（1440 宽，高 41,490 和 46,384 像素，各有 50 到 64 张照片）热渲染分别 0.74 秒和 2.75 秒，第一次渲染连取资源一共 1.2 秒和 3.1 秒。长页面的大部分时间花在缩放照片、压缩 PNG 和解码 JPEG 上；原生引擎会把这些分给多个线程。
 
 移植的做法，以及它对引擎做了哪些改动，见 [apps/docs/wasm.md](../docs/wasm.md)。

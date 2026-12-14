@@ -23,6 +23,8 @@
 #include <tmmintrin.h>
 #elif defined(ARCH_CPU_ARM64)
 #include <arm_neon.h>
+#elif defined(__wasm_simd128__)
+#include <wasm_simd128.h>
 #endif
 
 namespace shot::png {
@@ -147,6 +149,54 @@ uint8x16_t Paeth16(uint8x16_t a, uint8x16_t b, uint8x16_t c) {
   const uint8x16_t best = vminq_u8(pa, vminq_u8(pb, pc));
   return vbslq_u8(vceqq_u8(best, pa), a, vbslq_u8(vceqq_u8(best, pb), b, c));
 }
+#elif defined(__wasm_simd128__)
+// FilterSSSE3 in WebAssembly SIMD, the same arithmetic byte for byte:
+// i8x16.swizzle zeroes a lane whose index is out of range, as pshufb does
+// for one with its top bit set.
+v128_t Distance(v128_t a, v128_t b) {
+  return wasm_i8x16_sub(wasm_u8x16_max(a, b), wasm_u8x16_min(a, b));
+}
+
+v128_t Paeth16(v128_t a, v128_t b, v128_t c) {
+  const v128_t pa = Distance(b, c);
+  const v128_t pb = Distance(a, c);
+  const v128_t pc = Distance(wasm_u8x16_sub_sat(wasm_u8x16_max(a, b), c),
+                             wasm_u8x16_sub_sat(c, wasm_u8x16_min(a, b)));
+  const v128_t best = wasm_u8x16_min(pa, wasm_u8x16_min(pb, pc));
+  return wasm_v128_bitselect(
+      a, wasm_v128_bitselect(b, c, wasm_i8x16_eq(best, pb)),
+      wasm_i8x16_eq(best, pa));
+}
+
+template <bool use_paeth>
+size_t FilterWasm(Row row,
+                  Row above,
+                  Row left,
+                  Row corner,
+                  base::span<uint8_t> out,
+                  bool bgra) {
+  const v128_t mask =
+      bgra ? wasm_i8x16_make(2, 1, 0, 6, 5, 4, 10, 9, 8, 14, 13, 12, -1, -1,
+                             -1, -1)
+           : wasm_i8x16_make(0, 1, 2, 4, 5, 6, 8, 9, 10, 12, 13, 14, -1, -1,
+                             -1, -1);
+  const size_t groups = row.size() / 16;
+  // SAFETY: Filter checks the input and output lengths. Each complete
+  // group has four 32-bit pixels, and emits exactly twelve RGB bytes.
+  UNSAFE_BUFFERS({
+    for (size_t i = 0; i < groups; ++i) {
+      v128_t ref = wasm_v128_load(above.data() + 16 * i);
+      if constexpr (use_paeth) {
+        ref = Paeth16(wasm_v128_load(left.data() + 16 * i), ref,
+                      wasm_v128_load(corner.data() + 16 * i));
+      }
+      const v128_t rgb = wasm_i8x16_swizzle(
+          wasm_i8x16_sub(wasm_v128_load(row.data() + 16 * i), ref), mask);
+      std::memcpy(out.data() + 12 * i, &rgb, 12);
+    }
+  });
+  return groups * 4;
+}
 #endif
 
 template <bool use_paeth>
@@ -208,6 +258,8 @@ void Filter(Row row, Row above, base::span<uint8_t> out, bool bgra) {
       vst3q_u8(out.data() + 3 * x, rgb);
     }
   });
+#elif defined(__wasm_simd128__)
+  x = FilterWasm<use_paeth>(row, above, left, corner, out, bgra);
 #endif
   for (; x < width; ++x) {
     const auto delta = [&](size_t channel) -> uint8_t {
@@ -345,7 +397,13 @@ class BitWriter {
   void Put(uint64_t bits, unsigned count) {
     DCHECK_LE(count, 56u);
     const uint64_t word = pending_ | (bits << used_);
-    out_.first<8>().copy_from(base::U64ToLittleEndian(word));
+    // One 8-byte store. span::copy_from() is an element loop that a native
+    // compiler folds into this and WebAssembly's did not: it was a tenth of
+    // a long page's capture there.
+    const std::array<uint8_t, 8> bytes = base::U64ToLittleEndian(word);
+    const base::span<uint8_t, 8> dst = out_.first<8>();
+    // SAFETY: `dst` and `bytes` are both exactly eight bytes.
+    UNSAFE_BUFFERS(std::memcpy(dst.data(), bytes.data(), bytes.size()));
     used_ += count;
     out_ = out_.subspan(used_ / 8);
     pending_ = word >> (used_ & ~7u);

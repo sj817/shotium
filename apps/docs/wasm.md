@@ -53,15 +53,39 @@ Do not add a collection anywhere a frame may hold a pointer into Blink's heap in
 
 PartitionAlloc reserves aligned ranges with `mmap` and trims them, which Emscripten's `mmap` cannot do. `AllocPagesWithAlignOffset()` takes the block from the C heap at the alignment asked for instead. Page protection, decommit and discard do nothing, and `DecommittedMemoryIsAlwaysZeroed()` is false. cppgc's page allocator makes the same substitution.
 
-Linear memory is never returned to the host, so discardable memory is plain heap memory.
+Linear memory is never returned to the host, so discardable memory is plain heap memory. The module may grow to 4 GB (`-sMAXIMUM_MEMORY=4GB`), all wasm32 addresses; the package reads every pointer the module returns as unsigned for that reason. A trap -- out of memory, or an aborting stub -- leaves the instance unusable, and the package refuses every call after one.
 
 ## Fonts and subresources
 
-An instance has no system fonts and no sockets. `shot_wasm_fonts.cc` is the font manager installed as `skia::DefaultFontMgr()`, holding the fonts the host adds; `font_cache_wasm.cc` asks it for a fallback. `shot_wasm_resources.cc` holds bytes the host supplied by URL, and `ShotURLLoader` answers `http` and `https` requests from it, failing and recording the ones not supplied.
+An instance has no system fonts and no sockets. `shot_wasm_fonts.cc` is the font manager installed as `skia::DefaultFontMgr()`, holding the fonts the host adds. A family answers to every family name its fonts carry, localized ones included, and a variable font is entered once per named instance, as DirectWrite and fontconfig list them; otherwise a document asking for weight 400 of a variable font gets whatever instance the font defaults to. `shot_wasm_resources.cc` holds bytes the host supplied by URL, and `ShotURLLoader` answers `http` and `https` requests from it, failing and recording the ones not supplied.
 
-Text is drawn with one setting everywhere: grayscale antialiasing, no hinting, subpixel positioning. A native engine uses its platform's, so text is not expected to match a native image pixel for pixel. Shapes, decoded images and fonts whose glyphs sit on the pixel grid do; `pnpm verify:wasm` holds them to it.
+Text is the native engines' text. Every platform draws and measures with Fontations, with the settings `shot_runtime.cc` names: grayscale antialiasing, unhinted outlines at subpixel positions, contrast 1 and gamma 1.8 (Windows matches fonts with DirectWrite and hands them to Fontations; `shot_font_manager.cc`). Given the same font files, the module and a native engine render the same pixels. The parts that would differ are made not to:
+
+- Fallback asks in Windows' order (`font_cache_wasm.cc`): the font without its bold or italic, then Windows' per-script families and its wide-coverage list from `fonts/win/font_fallback_win.cc`, then the first font the host added that has the character.
+- ICU's default locale is en-US on every platform, so a Han character with no language falls back by the same rule whatever the host's or the browser's language.
+- `system-ui` is the family the host names with `systemFont`, or nothing. A native Windows engine reads it from the desktop: Segoe UI in English, Microsoft YaHei UI in Chinese.
+
+The comparison that holds this is a native and a WebAssembly render of every page in `shot/testdata/demos`, both Bilibili articles and a text sample, with the module given the font files the Windows engine draws those pages with: all of them identical.
+
+## Finding what a document needs
+
+`render()` in the package does not capture to find out what a document references. `shotium_probe()` runs a capture with `ScreenshotRequest::probe` set, and `ShotRenderer::RenderDocument()` returns once the lifecycle is clean -- the region resolved and the viewport resized, as for the capture -- without painting, rastering or encoding. The package probes until nothing new is missing, then captures once; a capture that asks for more still goes round again. On the 46,384-pixel article that is one capture instead of two, 0.9 s less.
+
+## SIMD
+
+The toolchain compiles with `-msimd128 -msse2` and Rust with `+simd128`. Skia keys its vector code on `__SSE2__` alone, so it rasters through the SSE2 routines a native x64 engine has, which Emscripten lowers onto WebAssembly SIMD; the AVX2 routines are built to match them (`SK_RASTER_PIPELINE_MATCH_SSE2`). Without SIMD Skia falls back to a scalar pipeline with no 8-bit stages, which rounds differently and is several times slower.
+
+Code that reads `__SSE2__` as "an x86 CPU" -- x86 vector typedefs, AVX2 behind a target attribute, SSE4.1 headers included for a runtime check -- is kept off that path under `__EMSCRIPTEN__`: skcms, and Blink's CSS fast paths, whose decimal parsing keeps the SSE2 branch's arithmetic so that a length parses to the same double. `shot_png.cc` filters rows with WebAssembly SIMD as it does with SSSE3 and NEON. `bindgen` is given the wasm32 target and the SDK's sysroot (`rust_bindgen_generator.gni`), since the cflags name neither and it would otherwise parse headers for the host.
+
+emcc links at `-O2`, which runs binaryen over the module; that took it from 32.7 to 25.6 MiB.
+
+Images are not parked in a scratch file: in WebAssembly that file is Emscripten's in-memory file system, so the bytes stay in the process, copied into a JS array that grows by copying, on the one thread.
 
 `grit` builds resources for Linux in this toolchain, and Blink uses the Linux theme. Without that, `grit` evaluates `<if>` for the host it runs on.
+
+## Entry points
+
+`shot_wasm.cc` exports C functions the package in `apps/wasm` wraps: start, add a font, set the `system-ui` family, supply and clear resources, capture, probe, and read back the image or tiles, the missing URLs, the statistics (`StatsToValue()`, the Node package's `stats`) and the last error. A request with `tile` set is captured with `CaptureTiles()`. Results stay in the module until the next call.
 
 ## Files only this build reads
 
@@ -69,4 +93,4 @@ The tree is trimmed to the union of the native build graphs. A 32-bit or Emscrip
 
 ## Not done
 
-Threads and SIMD, a size pass, a network stack inside the module, HEIF and AVIF, the disk cache, and a published package.
+Threads, a network stack inside the module, the disk cache, a published package, and a workflow that builds the module. HEIF stays out: the native engines load the LGPL libheif as a shared library, which a single module cannot do the same way, and Chrome does not show HEIC either. No check compares a Linux engine with the module yet.
