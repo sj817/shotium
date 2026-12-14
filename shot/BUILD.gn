@@ -3,6 +3,7 @@
 # found in the LICENSE file.
 
 import("//build/config/shot_build.gni")
+import("//build/rust/rust_static_library.gni")
 import("//tools/grit/repack.gni")
 
 assert(!is_android && !is_ios)
@@ -344,5 +345,31 @@ shared_library("shot_node") {
       "-Wl,--as-needed",
       "-Wl,--version-script=" + rebase_path("shot_node.map", root_build_dir),
     ]
+  }
+}
+
+# The WebAssembly engine, built in //build/toolchain/wasm:wasm and reached
+# from the host's default toolchain through :wasm below.
+#
+# TODO: these two are the toolchain smoke test -- C++ calling into Rust, with
+# the Rust standard library built from source for wasm32-unknown-emscripten.
+# The engine's own entry point replaces them.
+if (is_wasm) {
+  rust_static_library("shot_wasm_smoke_rust") {
+    crate_root = "wasm/smoke.rs"
+    sources = [ "wasm/smoke.rs" ]
+    allow_unsafe = true
+  }
+
+  executable("shot_wasm") {
+    output_name = "shotium"
+    sources = [ "wasm/smoke.cc" ]
+    deps = [ ":shot_wasm_smoke_rust" ]
+  }
+}
+
+if (shot_enable_wasm && current_toolchain == default_toolchain) {
+  group("wasm") {
+    deps = [ ":shot_wasm(//build/toolchain/wasm:wasm)" ]
   }
 }

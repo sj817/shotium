@@ -13,6 +13,10 @@ declare_args() {
 
   # Optional target SDK prefix containing the HEIF headers and shared libraries.
   shot_heif_sdk_dir = ""
+
+  # Also generate //shot:shot_wasm in the Emscripten toolchain. Off by default
+  # so a native configure never evaluates that graph.
+  shot_enable_wasm = false
 }
 
 declare_args() {

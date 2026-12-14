@@ -1,0 +1,24 @@
+# Copyright 2026 The Chromium Authors
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+# GN args template for the WebAssembly engine, //shot:shot_wasm.
+#
+#   echo 'import("//build/args/shot-wasm.gn")' > out/ShotWasm/args.gn
+#   gn gen out/ShotWasm
+#
+# `pnpm build:wasm` does both. The default toolchain here is still the host's:
+# it builds the generators that run during the build. The engine itself is
+# compiled in //build/toolchain/wasm:wasm, which is why nothing below sets
+# target_os. Arguments that apply only to that toolchain are in its
+# toolchain_args, where a host tool cannot see them.
+
+import("//build/args/shot.gn")
+
+shot_enable_wasm = true
+
+# An official build selects full LTO for Emscripten
+# (build/config/compiler/BUILD.gn), and a link of the whole engine under it is
+# not a development loop. shot.gn already turns DCHECKs off explicitly, so
+# this changes optimisation only.
+is_official_build = false

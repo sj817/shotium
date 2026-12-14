@@ -23,6 +23,7 @@
     "scripts:test": "pnpm -C scripts test",
 
     "build:engine": "pnpm -C scripts exec tsx build/engine.ts",
+    "build:wasm": "pnpm -C scripts exec tsx build/wasm.ts",
     "build:errors": "pnpm -C scripts exec tsx build/errors.ts",
     "build:shards": "pnpm -C scripts exec tsx build/shards.ts",
     "build:node-sdk": "pnpm -C scripts exec tsx build/node-sdk.ts",
