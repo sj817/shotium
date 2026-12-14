@@ -6,6 +6,7 @@
 //   pnpm verify:wasm --native <exe>       # ... or with another one
 //   pnpm verify:wasm --skip-native        # the module on its own
 //   pnpm verify:wasm --no-fixtures        # without the whole-suite comparison
+//   pnpm verify:wasm --fonts <dir>        # the comparison with these font files
 //
 // Where a native engine is available the same markup goes through both and
 // the decoded pixels must be identical: both draw text with Fontations under
@@ -13,11 +14,13 @@
 // The first checks need nothing but what their documents carry as data:
 // URLs. The fixture comparison renders every page in shot/testdata/demos,
 // both Bilibili articles and a text sample, giving the module the font files
-// the Windows engine draws them with; it runs on Windows only, where those
-// files are.
+// the Windows engine draws them with. On Windows those are the system's; on
+// Linux, --fonts names a directory of font files, and the native engine is
+// run with a fontconfig that lists only them, so both sides draw from the
+// same files.
 
 import assert from 'node:assert/strict';
-import {existsSync, readdirSync, readFileSync} from 'node:fs';
+import {existsSync, readdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -34,7 +37,8 @@ import {exeName, resolve} from '../lib/repo.ts';
 const cli = cac('pnpm verify:wasm')
     .option('--native <exe>', 'engine to compare with', {default: `out/Shot/${exeName}`})
     .option('--skip-native', 'check the module on its own')
-    .option('--no-fixtures', 'skip comparing every test page with the native engine');
+    .option('--no-fixtures', 'skip comparing every test page with the native engine')
+    .option('--fonts <dir>', 'font files for the comparison: on Linux the only ones the native engine sees');
 cli.command('', 'check the WebAssembly engine').action(() => {});
 cli.help();
 const {options} = cli.parse();
@@ -130,11 +134,41 @@ async function windowsMenuFont(): Promise<string> {
 
 // Every demo page, both Bilibili articles and a text sample, through both
 // engines; every one must decode to the same pixels.
-async function compareFixtures(exe: string): Promise<void> {
+// The font files to give the module, in the order a native engine's choices
+// need: the ones WINDOWS_FONTS names first, in its order (Times New Roman is
+// what an unknown family falls back to), then the rest of `dir` by name.
+function fontFiles(dir: string | undefined): string[] {
+  if (!dir) {
+    const fontsDir = path.join(process.env.SystemRoot ?? String.raw`C:\Windows`, 'Fonts');
+    return WINDOWS_FONTS.map((f) => path.join(fontsDir, f)).filter(existsSync);
+  }
+  const all = readdirSync(dir, {recursive: true, encoding: 'utf8'})
+      .filter((f) => /\.(ttf|ttc|otf)$/i.test(f)).map((f) => path.join(dir, f)).sort();
+  const rank = (file: string) => {
+    const index = WINDOWS_FONTS.findIndex((name) => name.toLowerCase() === path.basename(file).toLowerCase());
+    return index < 0 ? WINDOWS_FONTS.length : index;
+  };
+  return all.sort((a, b) => rank(a) - rank(b));
+}
+
+// How the native engine is run: on Linux, with a fontconfig that lists
+// only the comparison's font directory.
+function nativeEnvironment(dir: string | undefined): Record<string, string> {
+  if (process.platform !== 'linux' || !dir) return {};
+  const config = path.join(scratch, 'fonts.conf');
+  writeFileSync(config, '<?xml version="1.0"?>\n<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">\n' +
+      `<fontconfig><dir>${path.resolve(dir)}</dir><cachedir>${path.join(scratch, 'fc-cache')}</cachedir></fontconfig>\n`);
+  return {FONTCONFIG_FILE: config};
+}
+
+async function compareFixtures(exe: string, fontsDir: string | undefined): Promise<void> {
   const testdata = resolve('shot/testdata');
-  const fontsDir = path.join(process.env.SystemRoot ?? String.raw`C:\Windows`, 'Fonts');
-  const fonts = WINDOWS_FONTS.map((f) => path.join(fontsDir, f)).filter(existsSync).map((f) => readFileSync(f));
-  const systemFont = await windowsMenuFont();
+  const files = fontFiles(fontsDir);
+  const fonts = files.map((f) => readFileSync(f));
+  // What system-ui means to the native engine: Windows reads the desktop's
+  // menu font; Linux leaves it unset, and so does the module then.
+  const systemFont = process.platform === 'win32' ? await windowsMenuFont() : undefined;
+  const env = nativeEnvironment(fontsDir);
   const {createShotium} = await import(pathToFileURL(packageEntry).href);
   const shotium = await createShotium({fonts, systemFont});
 
@@ -161,7 +195,7 @@ async function compareFixtures(exe: string): Promise<void> {
     for (const page of pages) {
       const out = path.join(scratch, 'fixture.png');
       await execa(exe, ['--file', page.file, '--width', String(page.width), '--height', String(page.height),
-                        '-o', out, ...(page.fullPage ? ['--full-page'] : [])]);
+                        '-o', out, ...(page.fullPage ? ['--full-page'] : [])], {env});
       const {image} = await shotium.render(readFileSync(page.file), {
         file: page.url, fetch: fromDisk, viewport: {width: page.width, height: page.height}, fullPage: !!page.fullPage,
       });
@@ -190,7 +224,7 @@ async function compareFixtures(exe: string): Promise<void> {
     const differing: string[] = [];
     for (const variant of variants) {
       const out = path.join(scratch, 'variant.img');
-      await execa(exe, ['--file', card, '--width', '400', '--height', '200', '-o', out, ...variant.flags]);
+      await execa(exe, ['--file', card, '--width', '400', '--height', '200', '-o', out, ...variant.flags], {env});
       const {image} = await shotium.render(readFileSync(card), {
         file: cardUrl, fetch: fromDisk, viewport: {width: 400, height: 200}, ...variant.options,
       });
@@ -210,7 +244,7 @@ async function compareFixtures(exe: string): Promise<void> {
     const article = path.join(testdata, 'bilibili', '1788403871415.html');
     const pattern = path.join(scratch, 'tile-{n}.png');
     await execa(exe, ['--file', article, '--width', '1440', '--height', '900', '--full-page',
-                      '--tile-height', '8000', '-o', pattern]);
+                      '--tile-height', '8000', '-o', pattern], {env});
     const {tiles} = await shotium.renderTiles(readFileSync(article), {
       file: 'http://shot.test/bilibili/1788403871415.html', fetch: fromDisk,
       viewport: {width: 1440, height: 900}, fullPage: true, tile: {height: 8000},
@@ -349,10 +383,10 @@ try {
 
     if (options.fixtures === false) {
       console.log(pc.yellow('skipped: the fixture comparison (--no-fixtures)'));
-    } else if (process.platform !== 'win32') {
-      console.log(pc.yellow('skipped: the fixture comparison, which needs the Windows fonts'));
+    } else if (process.platform !== 'win32' && !options.fonts) {
+      console.log(pc.yellow('skipped: the fixture comparison, which needs --fonts off Windows'));
     } else {
-      await compareFixtures(native);
+      await compareFixtures(native, options.fonts ? resolve(String(options.fonts)) : undefined);
     }
   } else {
     console.log(pc.yellow('skipped: the comparisons with a native engine'));

@@ -74,6 +74,7 @@ on:
       - '.github/workflows/benchmark.yml'
       - '.github/workflows/benchmark-site.yml'
       - '.github/workflows/perf-gate.yml'
+      - '.github/workflows/wasm.yml'
       - 'scripts/docs/**'
       - 'scripts/perf/**'
       - 'scripts/tree/**'

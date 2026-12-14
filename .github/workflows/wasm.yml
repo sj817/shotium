@@ -1,0 +1,335 @@
+name: wasm
+
+# Builds the WebAssembly engine and holds it to the native engines' pixels.
+#
+#   build           pnpm build:wasm on Linux, from the build directory the
+#                   last run saved; uploads wasm-<fingerprint>
+#   engine          engine.yml for windows-amd64 and linux-amd64 at the same
+#                   fingerprint: found, or built
+#   parity-windows  pnpm verify:wasm against the Windows engine, the module
+#                   given the runner's Windows fonts
+#   parity-linux    pnpm verify:wasm against the Linux engine, both given
+#                   one directory of fonts and nothing else
+#
+# The comparison is page for page and exact: every page in shot/testdata/demos,
+# both Bilibili articles, a text sample, the capture options and tiles
+# (scripts/verify/wasm.ts, apps/docs/wasm.md).
+
+on:
+  workflow_dispatch:
+  workflow_call:
+    outputs:
+      fingerprint:
+        description: the engine fingerprint the module and the engines it was compared with share
+        value: ${{ jobs.build.outputs.fingerprint }}
+
+concurrency:
+  group: wasm-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: write   # the build job prunes the build directories it supersedes
+
+env:
+  EMSDK_VERSION: 7.0.5
+
+jobs:
+  engine:
+    uses: ./.github/workflows/engine.yml
+    with:
+      targets: windows-amd64,linux-amd64
+
+  build:
+    name: "build: shotium-wasm"
+    runs-on: ubuntu-24.04
+    # GitHub stops a job at six hours. A cold build of the whole engine on
+    # four cores can need longer, so ninja gets less than that, and the build
+    # directory is saved whatever happened: the next run carries on from it.
+    timeout-minutes: 350
+    outputs:
+      fingerprint: ${{ steps.fingerprint.outputs.fingerprint }}
+    steps:
+      - name: free up disk
+        run: |
+          df -h /
+          free_gb=$(df -BG --output=avail / | tail -1 | tr -dc '0-9')
+          if [ "${free_gb:-0}" -lt 80 ]; then
+            sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+                        /usr/local/share/boost "$AGENT_TOOLSDIRECTORY" || true
+            sudo apt-get clean
+            df -h /
+          fi
+
+      - name: checkout
+        uses: actions/checkout@v7
+        with:
+          path: src
+          # scripts/ci/stamp-mtimes.ts reads each file's last commit.
+          fetch-depth: 0
+          submodules: false
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 9.15.9
+      - name: repository scripts
+        working-directory: src/scripts
+        run: pnpm install --frozen-lockfile
+
+      - name: fingerprint
+        id: fingerprint
+        working-directory: src
+        run: pnpm ci:fingerprint --output
+
+      - name: depot_tools
+        # As .github/actions/linux-source: a pinned depot_tools fetches its
+        # CIPD python only through ensure_bootstrap.
+        run: |
+          git clone --depth 1 \
+            https://chromium.googlesource.com/chromium/tools/depot_tools.git \
+            "$HOME/depot_tools"
+          "$HOME/depot_tools/ensure_bootstrap"
+          echo "$HOME/depot_tools" >> "$GITHUB_PATH"
+
+      - name: gclient solution
+        # target_os linux: the generators are Linux programs, built against
+        # the sysroot and toolchains DEPS fetches for it.
+        run: |
+          cat > .gclient <<'EOF'
+          solutions = [{
+            "name": "src",
+            "url": "https://github.com/${{ github.repository }}.git",
+            "managed": False,
+            "custom_deps": {},
+            "custom_vars": {"checkout_configuration": "small"},
+          }]
+          target_os = ["linux"]
+          target_cpu = ["x64"]
+          EOF
+
+      - name: restore the downloaded compiler toolchains
+        id: toolchains
+        uses: actions/cache/restore@v6
+        with:
+          # The same key as the Linux engine jobs: one cache for both.
+          path: |
+            src/third_party/llvm-build
+            src/third_party/rust-toolchain
+            .gcs_entries
+          key: toolchains-linux-x64-v1-${{ hashFiles('src/DEPS', 'src/tools/clang/scripts/update.py', 'src/tools/rust/update_rust.py') }}
+
+      - name: gclient sync
+        run: |
+          gclient sync --nohooks --no-history --shallow --verbose
+          gclient runhooks
+          df -h /
+
+      - name: build dependencies
+        working-directory: src
+        run: |
+          sudo ./build/install-build-deps.sh --no-prompt --no-nacl || \
+          sudo ./build/install-build-deps.sh --no-prompt
+
+      - name: restore the Emscripten SDK
+        id: emsdk
+        uses: actions/cache/restore@v6
+        with:
+          path: src/third_party/emsdk
+          key: emsdk-${{ env.EMSDK_VERSION }}-linux-x64-v1
+
+      - name: install the Emscripten SDK
+        if: steps.emsdk.outputs.cache-hit != 'true'
+        working-directory: src
+        run: |
+          git clone --depth 1 https://github.com/emscripten-core/emsdk.git third_party/emsdk
+          third_party/emsdk/emsdk install "$EMSDK_VERSION"
+
+      - name: save the Emscripten SDK
+        if: steps.emsdk.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: src/third_party/emsdk
+          key: ${{ steps.emsdk.outputs.cache-primary-key }}
+
+      - name: find the last build directory
+        id: previous
+        working-directory: src
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: pnpm ci:engine-artifacts find --name build-dir-wasm --output || true
+
+      - name: restore the build directory
+        if: steps.previous.outputs.run_id != ''
+        uses: actions/download-artifact@v8
+        with:
+          name: build-dir-wasm
+          run-id: ${{ steps.previous.outputs.run_id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/build-dir
+
+      - name: unpack the build directory
+        if: steps.previous.outputs.run_id != ''
+        working-directory: src
+        run: |
+          if zstd -d -T0 --long=27 -c "$RUNNER_TEMP/build-dir/build-dir.tar.zst" | tar -xf - && [ -f out/ShotWasm/build.ninja ]; then
+            du -sh out/ShotWasm
+          else
+            echo "::warning::build-dir-wasm from run ${{ steps.previous.outputs.run_id }} is unusable; starting cold"
+            rm -rf out/ShotWasm
+          fi
+          rm -f "$RUNNER_TEMP/build-dir/build-dir.tar.zst"
+
+      - name: make source timestamps content-faithful
+        run: pnpm -C src ci:stamp-mtimes "$GITHUB_WORKSPACE"
+
+      - name: build
+        id: build
+        working-directory: src
+        # 300 minutes, then ninja is stopped and the directory saved below;
+        # timeout signals the whole process group, ninja included.
+        run: timeout -s INT -k 2m 300m pnpm build:wasm --jobs 4 --log out/ShotWasm/build.log
+
+      - name: what failed
+        if: failure() && steps.build.outcome == 'failure'
+        working-directory: src
+        run: pnpm build:errors out/ShotWasm/build.log || true
+
+      - name: pack the build directory
+        if: always() && hashFiles('src/out/ShotWasm/build.ninja') != ''
+        working-directory: src
+        run: |
+          tar -cf - out/ShotWasm | zstd -T0 --long=27 -3 -o "$RUNNER_TEMP/build-dir.tar.zst"
+          ls -l "$RUNNER_TEMP/build-dir.tar.zst"
+
+      - name: save the build directory
+        if: always() && hashFiles('src/out/ShotWasm/build.ninja') != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: build-dir-wasm
+          path: ${{ runner.temp }}/build-dir.tar.zst
+          compression-level: 0
+          retention-days: 90
+          overwrite: true
+
+      - name: drop the build directories this one replaces
+        if: always() && hashFiles('src/out/ShotWasm/build.ninja') != ''
+        working-directory: src
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: pnpm ci:engine-artifacts prune --name build-dir-wasm --keep 3 || true
+
+      - name: upload the module
+        uses: actions/upload-artifact@v7
+        with:
+          name: wasm-${{ steps.fingerprint.outputs.fingerprint }}
+          path: |
+            src/apps/wasm/dist/shotium.mjs
+            src/apps/wasm/dist/shotium.wasm
+          if-no-files-found: error
+          retention-days: 90
+          overwrite: true
+
+  parity-windows:
+    name: "parity: shotium-wasm against windows-amd64"
+    needs: [engine, build]
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 9.15.9
+      - run: pnpm -C scripts install --frozen-lockfile
+
+      - name: the module
+        uses: actions/download-artifact@v8
+        with:
+          name: wasm-${{ needs.build.outputs.fingerprint }}
+          path: apps/wasm/dist
+
+      - name: the Windows engine at this fingerprint
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pnpm ci:engine-artifacts download --name "engine-windows-amd64-${{ needs.build.outputs.fingerprint }}" --dir dist/engine
+          7z x dist/engine/shotium-cli-windows-amd64.7z -odist/extract
+          mkdir -p out/Shot
+          cp -r dist/extract/shotium-cli-windows-amd64/* out/Shot/
+          cat dist/engine/provenance.json
+
+      - name: compare
+        # The module is given the runner's Windows fonts that the comparison
+        # names, and system-ui the desktop's menu font, as the engine reads it.
+        run: pnpm verify:wasm --native out/Shot/shotium.exe
+
+  parity-linux:
+    name: "parity: shotium-wasm against linux-amd64"
+    needs: [engine, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 9.15.9
+      - run: pnpm -C scripts install --frozen-lockfile
+
+      - name: the module
+        uses: actions/download-artifact@v8
+        with:
+          name: wasm-${{ needs.build.outputs.fingerprint }}
+          path: apps/wasm/dist
+
+      - name: the Linux engine at this fingerprint
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pnpm ci:engine-artifacts download --name "engine-linux-amd64-${{ needs.build.outputs.fingerprint }}" --dir dist/engine
+          command -v 7z >/dev/null || { sudo apt-get update && sudo apt-get install -y p7zip-full; }
+          7z x dist/engine/shotium-cli-linux-amd64.7z -odist/extract
+          mkdir -p out/Shot
+          cp -r dist/extract/shotium-cli-linux-amd64/* out/Shot/
+          chmod +x out/Shot/shotium
+          cat dist/engine/provenance.json
+
+      - name: one directory of fonts for both engines
+        # Chrome's generic families name Times New Roman, Arial and Courier
+        # New, so the Microsoft core fonts are what both sides resolve them
+        # to by name; Noto CJK and Noto Color Emoji cover what they do not.
+        # Copied under the Windows file names, whose order verify:wasm uses.
+        run: |
+          echo ttf-mscorefonts-installer msttcorefonts/accepted-mscorefonts-eula select true | sudo debconf-set-selections
+          sudo apt-get update
+          sudo apt-get install -y ttf-mscorefonts-installer fonts-noto-cjk fonts-noto-color-emoji
+          fonts="$RUNNER_TEMP/fonts"
+          mkdir -p "$fonts"
+          core=/usr/share/fonts/truetype/msttcorefonts
+          cp "$core/Times_New_Roman.ttf" "$fonts/times.ttf"
+          cp "$core/Times_New_Roman_Bold.ttf" "$fonts/timesbd.ttf"
+          cp "$core/Times_New_Roman_Italic.ttf" "$fonts/timesi.ttf"
+          cp "$core/Times_New_Roman_Bold_Italic.ttf" "$fonts/timesbi.ttf"
+          cp "$core/Arial.ttf" "$fonts/arial.ttf"
+          cp "$core/Arial_Bold.ttf" "$fonts/arialbd.ttf"
+          cp "$core/Arial_Italic.ttf" "$fonts/ariali.ttf"
+          cp "$core/Arial_Bold_Italic.ttf" "$fonts/arialbi.ttf"
+          cp "$core/Courier_New.ttf" "$fonts/cour.ttf"
+          cp "$core/Courier_New_Bold.ttf" "$fonts/courbd.ttf"
+          cp "$core/Courier_New_Italic.ttf" "$fonts/couri.ttf"
+          cp "$core/Courier_New_Bold_Italic.ttf" "$fonts/courbi.ttf"
+          cp /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc /usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc "$fonts/"
+          cp /usr/share/fonts/opentype/noto/NotoSerifCJK-Regular.ttc "$fonts/" || true
+          cp /usr/share/fonts/truetype/noto/NotoColorEmoji.ttf "$fonts/"
+          ls -l "$fonts"
+
+      - name: compare
+        run: pnpm verify:wasm --native out/Shot/shotium --fonts "$RUNNER_TEMP/fonts"

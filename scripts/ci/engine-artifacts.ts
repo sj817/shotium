@@ -64,6 +64,7 @@ export const MIN_BUILD_DIR_BYTES = 1_000_000;
 export const PRODUCERS = new Set([
   '.github/workflows/engine-windows.yml', '.github/workflows/engine-linux.yml', '.github/workflows/engine-macos.yml',
   '.github/workflows/engine.yml', '.github/workflows/preview.yml', '.github/workflows/publish.yml', '.github/workflows/refresh.yml',
+  '.github/workflows/wasm.yml',
 ]);
 
 export const names = (label: string, fingerprint: string) => ({

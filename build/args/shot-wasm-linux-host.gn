@@ -1,0 +1,19 @@
+# Copyright 2026 The Chromium Authors
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+# What `pnpm build:wasm` adds to out/ShotWasm/args.gn on a Linux host.
+#
+# The default toolchain there builds the generators as Linux programs, and a
+# Linux build pulls in glib, dbus and gio unless told not to. These are the
+# settings build/args/shot-linux.gn gives a native Linux build. An args file
+# cannot read host_os, so the build script chooses this file instead.
+
+ozone_auto_platforms = false
+ozone_platform = "headless"
+ozone_platform_headless = true
+use_dbus = false
+use_gio = false
+use_glib = false
+use_pangocairo = false
+use_allocator_shim = false

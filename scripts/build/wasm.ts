@@ -158,7 +158,11 @@ async function gnGen(): Promise<boolean> {
   // Rewritten only when it changes: gn regenerates for a new timestamp, and
   // the diagnostics flag only has to relink.
   const args = path.join(root, outDir, 'args.gn');
+  // A Linux host builds its generators as Linux programs, which need the
+  // desktop libraries shot-linux.gn turns off; an args file cannot ask which
+  // host it is on.
   const wanted = 'import("//build/args/shot-wasm.gn")\n' +
+      (process.platform === 'linux' ? 'import("//build/args/shot-wasm-linux-host.gn")\n' : '') +
       (options.diagnostics ? 'shot_wasm_diagnostics = true\n' : '');
   if (!existsSync(args) || await readFile(args, 'utf8') !== wanted) {
     await mkdir(path.dirname(args), {recursive: true});
