@@ -301,6 +301,18 @@ class PLATFORM_EXPORT FontCache final {
   const SimpleFontData* FallbackOnStandardFontStyle(const FontDescription&,
                                                     UChar32);
 
+#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_ASMJS)
+  // shot: the part of Windows' fallback that is not DirectWrite, so that a
+  // host with the same fonts falls back the same way on Linux and in
+  // WebAssembly: the font without its bold or italic, then the family
+  // font_fallback_win.cc prefers for the character's script, then its
+  // wide-coverage list. Null when none of those has the character; the
+  // platform asks its own system after that.
+  const SimpleFontData* FallbackAsWindowsDoes(const FontDescription&,
+                                              UChar32 character,
+                                              FontFallbackPriority);
+#endif
+
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_ANDROID)
   static WebFontPrewarmer* prewarmer_;
 #endif

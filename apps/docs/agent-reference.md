@@ -52,8 +52,9 @@ CLI / --serve / C ABI / Node addon
   (on Windows `shot_font_manager.cc` wraps the isolated DirectWrite
   manager, which only matches families and fallback), one
   `WebFontRenderStyle` and one contrast/gamma pair set in `shot_runtime.cc`,
-  and Blink's Fontations branches in `font_metrics.cc`, `simple_font_data.cc`
-  and `font_cache_skia_win.cc`. A platform branch there that is not about
+  Blink's Fontations branches in `font_metrics.cc`, `simple_font_data.cc`
+  and `font_cache_skia_win.cc`, and fallback that asks Windows' script table
+  before the system on Linux and WebAssembly (`script_table_fallback.cc`). A platform branch there that is not about
   *finding* fonts makes the same page render differently per platform. This
   removes host ClearType/fontconfig/cache variation; it does not supply
   identical fonts to different machines. Compare determinism in a

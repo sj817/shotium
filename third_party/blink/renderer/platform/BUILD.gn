@@ -1160,6 +1160,11 @@ component("platform") {
   }
   if (is_linux || is_chromeos) {
     sources += [
+      # Windows' script-to-family table, asked before fontconfig; see
+      # script_table_fallback.cc.
+      "fonts/script_table_fallback.cc",
+      "fonts/win/font_fallback_win.cc",
+      "fonts/win/font_fallback_win.h",
       "fonts/linux/font_cache_linux.cc",
       "fonts/linux/font_unique_name_lookup_linux.cc",
       "fonts/linux/font_unique_name_lookup_linux.h",
@@ -1167,6 +1172,7 @@ component("platform") {
   }
   if (is_wasm) {
     sources += [
+      "fonts/script_table_fallback.cc",
       "fonts/wasm/font_cache_wasm.cc",
 
       # Windows' script-to-family table, which the WebAssembly fallback
