@@ -17,3 +17,7 @@ use_gio = false
 use_glib = false
 use_pangocairo = false
 use_allocator_shim = false
+
+# A non-official Linux build links with mold, which DEPS no longer fetches;
+# the native engine never asks for it because it is an official build.
+use_mold = false
