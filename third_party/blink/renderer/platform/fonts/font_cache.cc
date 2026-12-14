@@ -141,7 +141,10 @@ const FontPlatformData* FontCache::SystemFontPlatformData(
     const FontDescription& font_description) {
   const AtomicString& family = FontCache::SystemFontFamily();
 #if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_FUCHSIA) || \
-    BUILDFLAG(IS_IOS)
+    BUILDFLAG(IS_IOS) || BUILDFLAG(IS_ASMJS)
+  // In WebAssembly nothing names a system font, and an empty name would reach
+  // the host font manager as "any family": the first font added, ahead of the
+  // rest of the declared stack.
   if (family.empty() || family == font_family_names::kSystemUi)
     return nullptr;
 #else
