@@ -50,7 +50,12 @@ const SimpleFontData* FontCache::FallbackAsWindowsDoes(
       [&](const AtomicString& family) -> const SimpleFontData* {
     const FontPlatformData* data =
         GetFontPlatformData(font_description, FontFaceCreationParams(family));
-    return data && data->FontContainsCharacter(character)
+    // The family itself, as DirectWrite would answer, not a metric-compatible
+    // stand-in fontconfig offers for it on Linux.
+    return data && data->Typeface() &&
+                   TypefaceHasFamilyName(*data->Typeface(),
+                                         family.Utf8().c_str()) &&
+                   data->FontContainsCharacter(character)
                ? FontDataFromFontPlatformData(data)
                : nullptr;
   };

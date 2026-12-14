@@ -34,9 +34,11 @@
 #include <unicode/uchar.h>
 
 #include <limits>
+#include <string_view>
 
 #include "base/check_op.h"
 #include "base/no_destructor.h"
+#include "base/strings/string_util.h"
 #include "third_party/blink/renderer/platform/fonts/font_cache.h"
 #include "third_party/blink/renderer/platform/fonts/font_fallback_priority.h"
 #include "third_party/blink/renderer/platform/text/icu_error.h"
@@ -46,9 +48,28 @@
 #include "third_party/blink/renderer/platform/wtf/thread_specific.h"
 #include "third_party/blink/renderer/platform/wtf/vector.h"
 #include "third_party/skia/include/core/SkFontMgr.h"
+#include "third_party/skia/include/core/SkString.h"
 #include "third_party/skia/include/core/SkTypeface.h"
 
 namespace blink {
+
+bool TypefaceHasFamilyName(const SkTypeface& typeface, const char* name) {
+  SkTypeface::LocalizedStrings* names = typeface.createFamilyNameIterator();
+  SkTypeface::LocalizedString family;
+  bool found = false;
+  while (!found && names->next(&family)) {
+    found = base::EqualsCaseInsensitiveASCII(
+        std::string_view(family.fString.c_str()), std::string_view(name));
+  }
+  names->unref();
+  if (!found) {
+    SkString primary;
+    typeface.getFamilyName(&primary);
+    found = base::EqualsCaseInsensitiveASCII(
+        std::string_view(primary.c_str()), std::string_view(name));
+  }
+  return found;
+}
 
 namespace {
 
@@ -56,7 +77,11 @@ inline bool IsFontPresent(const char* font_name_utf8,
                           const SkFontMgr& font_manager) {
   sk_sp<SkTypeface> tf(
       font_manager.matchFamilyStyle(font_name_utf8, SkFontStyle()));
-  return !!tf;
+  // shot: the family itself, not a stand-in. On Linux this table is asked
+  // before fontconfig (script_table_fallback.cc), and Skia's fontconfig
+  // matcher answers a missing "Noto Sans CJK JP" with an installed
+  // "MS PGothic" it deems metric-compatible; DirectWrite never does.
+  return tf && TypefaceHasFamilyName(*tf, font_name_utf8);
 }
 
 const char* FirstAvailableFont(
