@@ -2,14 +2,15 @@
 
 `src/` holds the files of `https://boringssl.googlesource.com/boringssl` at
 `f00ee8085f98bcca5991926ea0c6383068ee6d2a` that at least one of the eight engine builds reads
-(743 files). It was a gclient DEPS checkout until shotium 0.12.4 and is
+(746 files). It was a gclient DEPS checkout until shotium 0.12.4 and is
 now maintained directly in this repository; there is no DEPS entry, gitlink
 or patch to replay.
 
 The set is the union of the build graphs every engine workflow exports
 (`pnpm graph:export`: ninja inputs, `-t graph` nodes, reachable deps-log
 entries, depfiles, jumbo sources, gn's build.ninja.d) for Windows, macOS and
-Linux glibc/musl on x64 and arm64, closed over the rules in
+Linux glibc/musl on x64 and arm64, plus the three 32-bit fiat sources the
+WebAssembly engine reads, closed over the rules in
 `scripts/tree/trim-tree.ts` (Python packages around a kept script, licence
 files and .gitignore in every ancestor directory).
 

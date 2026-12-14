@@ -45,7 +45,9 @@ source_set("public") {
     "util.h",
   ]
 
-  if (is_posix && !is_android) {
+  # Emscripten's libc has no res_ninit, and the engine built for it never
+  # reads a resolver configuration.
+  if (is_posix && !is_android && !is_wasm) {
     sources += [
       "resolv_reader.cc",
       "resolv_reader.h",

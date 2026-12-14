@@ -364,7 +364,10 @@ if (is_wasm) {
   executable("shot_wasm") {
     output_name = "shotium"
     sources = [ "wasm/smoke.cc" ]
-    deps = [ ":shot_wasm_smoke_rust" ]
+    deps = [
+      ":shot_core",
+      ":shot_wasm_smoke_rust",
+    ]
   }
 }
 

@@ -265,7 +265,7 @@ PlatformThreadId PlatformThreadBase::CurrentId() {
   thread_local static zx_koid_t id =
       GetKoid(*zx::thread::self()).value_or(ZX_KOID_INVALID);
   return PlatformThreadId(id);
-#elif BUILDFLAG(IS_SOLARIS) || BUILDFLAG(IS_QNX)
+#elif BUILDFLAG(IS_SOLARIS) || BUILDFLAG(IS_QNX) || BUILDFLAG(IS_ASMJS)
   return PlatformThreadId(pthread_self());
 
 #elif BUILDFLAG(IS_POSIX) && BUILDFLAG(IS_AIX)

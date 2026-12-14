@@ -35,10 +35,18 @@ the snapshot or the bindings.
 
 Local modifications:
 
-None to the source. The files are copied verbatim by
-//tools/shot/vendor_cppgc.py, which also generates sources.gni. Implementations
-for platforms other than Windows are not copied, and neither are tests; V8
-selects those with GN conditionals we do not reproduce.
+Two, both for the WebAssembly engine and both inert elsewhere. Keep them when
+refreshing this slice:
+
+- v8/include/v8config.h recognises Emscripten as a POSIX host and wasm32 as a
+  32-bit architecture when CPPGC_IS_STANDALONE is defined.
+- v8/src/base/platform/platform-posix.cc traps in OS::DebugBreak() on wasm32
+  and reads the thread id from pthread_t, which is an integer there.
+
+The other files are copied verbatim by //tools/shot/vendor_cppgc.py, which
+also generates sources.gni. Implementations for platforms other than Windows
+are not copied, and neither are tests; V8 selects those with GN conditionals
+we do not reproduce.
 
 The build differs from V8's in one way that matters, recorded in BUILD.gn:
 CPPGC_IS_STANDALONE is on, and caged heap, young generation and pointer

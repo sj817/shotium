@@ -46,6 +46,9 @@ bool UnixDomainServerSocket::GetPeerCredentials(SocketDescriptor socket,
   credentials->user_id = user_cred.uid;
   credentials->group_id = user_cred.gid;
   return true;
+#elif BUILDFLAG(IS_ASMJS)
+  // Emscripten's sockets carry no peer credentials.
+  return false;
 #else
   return getpeereid(
       socket, &credentials->user_id, &credentials->group_id) == 0;

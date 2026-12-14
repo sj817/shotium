@@ -8,6 +8,10 @@
 #include "base/notreached.h"
 #include "third_party/blink/renderer/platform/wtf/threading.h"
 
+#if defined(__wasm32__) && defined(__EMSCRIPTEN__)
+#include <emscripten/stack.h>
+#endif
+
 #if BUILDFLAG(IS_WIN)
 #include <windows.h>
 
@@ -29,6 +33,8 @@ size_t GetUnderestimatedStackSize() {
 // and its size is different from the value which APIs tells us.
 #if defined(ADDRESS_SANITIZER)
   return 0;
+#elif defined(__wasm32__) && defined(__EMSCRIPTEN__)
+  return emscripten_stack_get_base() - emscripten_stack_get_end();
 
 // FIXME: On Mac OSX and Linux, this method cannot estimate stack size
 // correctly for the main thread.
@@ -106,7 +112,9 @@ namespace {
 thread_local void* thread_stack_start = nullptr;
 
 void* GetStackStartImpl() {
-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_ANDROID) || \
+#if defined(__wasm32__) && defined(__EMSCRIPTEN__)
+  return reinterpret_cast<void*>(emscripten_stack_get_base());
+#elif BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_ANDROID) || \
     BUILDFLAG(IS_FREEBSD) || BUILDFLAG(IS_FUCHSIA)
   pthread_attr_t attr;
   int error;

@@ -61,14 +61,14 @@ struct UCharByteFiller<4> {
 template <>
 struct UCharByteFiller<8> {
   // PRECONDITIONS: `destination` must hold at least 8 elements.
-  UNSAFE_BUFFER_USAGE static void Copy(MachineWord word, LChar* destination) {
+  UNSAFE_BUFFER_USAGE static void Copy(uint64_t word, LChar* destination) {
     // SAFETY: Required from caller, enforced by UNSAFE_BUFFER_USAGE. This is
     // only used in a few places, and only copies a MachineWord buffer.
     UNSAFE_BUFFERS(memcpy(destination, &word, 8));
   }
 
   // PRECONDITIONS: `destination` must hold at least 8 elements.
-  UNSAFE_BUFFER_USAGE static void Copy(MachineWord word, UChar* destination) {
+  UNSAFE_BUFFER_USAGE static void Copy(uint64_t word, UChar* destination) {
     auto source = base::byte_span_from_ref(word);
     // SAFETY: Required from caller, enforced by UNSAFE_BUFFER_USAGE. This is
     // only used in a few places, and only copies a MachineWord buffer.

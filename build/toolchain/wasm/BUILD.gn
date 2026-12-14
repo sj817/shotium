@@ -53,6 +53,10 @@ gcc_toolchain("wasm") {
       # Blink's theme and resource paths outside Apple and Android are the
       # Aura ones. Ozone stays off: it exists to reach a display server.
       use_aura = true
+
+      # The warning set is tuned for the tree's own clang. The SDK's is a
+      # different build of it and reports warnings that one does not have.
+      treat_warnings_as_errors = false
     }
   }
 

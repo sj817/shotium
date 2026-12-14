@@ -226,7 +226,8 @@ WebFontRenderStyle FontPlatformData::QuerySystemRenderStyle(
     TextRenderingMode text_rendering) {
   WebFontRenderStyle result;
 
-#if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_FUCHSIA) && !BUILDFLAG(IS_IOS)
+#if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_FUCHSIA) && \
+    !BUILDFLAG(IS_IOS) && !BUILDFLAG(IS_ASMJS)
   // If the font name is missing (i.e. probably a web font) or the sandbox is
   // disabled, use the system defaults.
   if (family.length() && Platform::Current()->GetSandboxSupport()) {
@@ -251,7 +252,7 @@ WebFontRenderStyle FontPlatformData::QuerySystemRenderStyle(
     result.hint_style = 0;
   }
 #endif  // !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_FUCHSIA) &&
-        // !BUILDFLAG(IS_IOS)
+        // !BUILDFLAG(IS_IOS) && !BUILDFLAG(IS_ASMJS)
 
   return result;
 }

@@ -992,6 +992,8 @@ skia_source_set("skia_opts") {
     # Conditional and empty body needed to avoid assert() below.
   } else if (current_cpu == "loong64") {
     deps += [ ":skia_opts_lasx" ]
+  } else if (current_cpu == "wasm") {
+    # The portable implementations; no per-CPU translation units.
   } else {
     assert(false, "Unknown cpu target")
   }

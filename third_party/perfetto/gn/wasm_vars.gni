@@ -15,7 +15,11 @@
 wasm_toolchain = "//gn/standalone/toolchain:wasm"
 wasm_memory64_toolchain = "//gn/standalone/toolchain:wasm_memory64"
 
-is_wasm = current_toolchain == wasm_toolchain ||
-          current_toolchain == wasm_memory64_toolchain
+# Chromium's BUILDCONFIG.gn defines is_wasm for its own Emscripten toolchain,
+# and an import may not give the same name another value.
+if (!defined(is_wasm)) {
+  is_wasm = current_toolchain == wasm_toolchain ||
+            current_toolchain == wasm_memory64_toolchain
+}
 is_wasm_memory32 = current_toolchain == wasm_toolchain
 is_wasm_memory64 = current_toolchain == wasm_memory64_toolchain

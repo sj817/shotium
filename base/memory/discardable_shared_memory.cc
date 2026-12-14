@@ -56,8 +56,14 @@ namespace {
 
 // Use a machine-sized pointer as atomic type. It will use the Atomic32 or
 // Atomic64 routines, depending on the architecture.
+#if BUILDFLAG(IS_ASMJS)
+// intptr_t is `long` on wasm32, a different type from Atomic32's `int`.
+typedef subtle::Atomic32 AtomicType;
+typedef uint32_t UAtomicType;
+#else
 typedef intptr_t AtomicType;
 typedef uintptr_t UAtomicType;
+#endif
 
 // Template specialization for timestamp serialization/deserialization. This
 // is used to serialize timestamps using Unix time on systems where AtomicType
