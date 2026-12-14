@@ -67,7 +67,7 @@ export const DENY: readonly RegExp[] = [
 // spelled out per file kind. The test checks this list against DENY on the
 // real tree in both directions.
 export const PATHS_IGNORE: readonly string[] = [
-  'apps/benchmark/**', 'apps/benchmark-site/**', 'apps/docs/**', 'apps/test/**',
+  'apps/benchmark/**', 'apps/benchmark-site/**', 'apps/docs/**', 'apps/test/**', 'apps/wasm/**',
   'apps/demo-express/**', 'apps/demo-hello/**', 'apps/demo-genshin-card/**',
   'apps/demo-card/*.md', 'apps/demo-card/*.mjs', 'apps/demo-card/*.txt', 'apps/demo-card/*.tape',
   'apps/typescript/src/**', 'apps/typescript/test/**',

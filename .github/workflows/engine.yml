@@ -37,6 +37,7 @@ on:
       - 'apps/benchmark-site/**'
       - 'apps/docs/**'
       - 'apps/test/**'
+      - 'apps/wasm/**'
       - 'apps/demo-express/**'
       - 'apps/demo-hello/**'
       - 'apps/demo-genshin-card/**'
