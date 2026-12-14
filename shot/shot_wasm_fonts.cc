@@ -286,4 +286,8 @@ int AddHostFont(base::span<const uint8_t> bytes) {
   return GetManager().Add(SkData::MakeWithCopy(bytes.data(), bytes.size()));
 }
 
+bool HasHostFonts() {
+  return GetManager().countFamilies() > 0;
+}
+
 }  // namespace shot

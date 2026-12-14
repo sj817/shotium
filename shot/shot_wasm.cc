@@ -96,6 +96,14 @@ int RunCapture(const char* request,
     engine.error = "the engine has not been started";
     return -1;
   }
+  // A native engine always has the system's fonts. Here a document with any
+  // text and no font to draw it would reach Blink's FontCache::
+  // CrashWithFontInfo() and abort the instance; say what is missing instead.
+  if (!shot::HasHostFonts()) {
+    engine.error =
+        "this instance has no fonts: add at least one with addFont() first";
+    return -1;
+  }
   auto parsed =
       shot::ParseScreenshotRequest(std::string_view(request, request_size));
   if (!parsed.has_value()) {

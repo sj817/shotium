@@ -35,7 +35,7 @@ const {image} = await shotium.render('<h1>Hello</h1>', {viewport: {width: 600, h
 | 线程 | 光栅和编码有线程池 | 一个 |
 | HEIC/HEIF 图片 | 通过系统里的 libheif 解码 | 不解码：libheif 是 LGPL 许可，而且 Chrome 本身也不显示 HEIC |
 
-**字体。** 字体族可以用它字体文件里的任何一个名字找到，本地化的名字也算（`微软雅黑` 和 `Microsoft YaHei` 都行）；可变字体的每个命名实例都单独算一个字面，和桌面系统列出它们的方式一样。通用字体族的含义和 Chrome 相同：`serif` 是 Times New Roman，`sans-serif` 是 Arial，`monospace` 是 Courier New；这些字体没有添加时，由第一个添加的字体顶替。`system-ui` 指向 `systemFont` 给的字体族，不给就不匹配任何字体。文档的字体里都没有的字符，按 Windows 的方式去找：先找 Windows 为这种文字指定的字体族，再按添加顺序在所有字体里找。
+**字体。** 字体族可以用它字体文件里的任何一个名字找到，本地化的名字也算（`微软雅黑` 和 `Microsoft YaHei` 都行）；可变字体的每个命名实例都单独算一个字面，和桌面系统列出它们的方式一样。通用字体族的含义和 Chrome 相同：`serif` 是 Times New Roman，`sans-serif` 是 Arial，`monospace` 是 Courier New；这些字体没有添加时，由第一个添加的字体顶替。`system-ui` 指向 `systemFont` 给的字体族，不给就不匹配任何字体。文档的字体里都没有的字符，按 Windows 和 Linux 的方式去找：先找 Windows 为这种文字指定的字体族，再按添加顺序在所有字体里找。实例里至少要有一个字体：还没调用过 `addFont()` 就截图，会直接报错。
 
 **子资源。** 对 WebAssembly 的同步调用没法等宿主，所以渲染需要的东西要提前给。`screenshot()` 用已经提供的资源渲染，并返回文档请求了但没找到的 URL。`render()` 替你做完这件事：它先只排版、不绘制，看文档请求了哪些资源，用 `fetch` 取回来交给引擎；如此重复，直到不再有新的请求，最后只截一次图。取不回来的会留在 `missing` 里。
 

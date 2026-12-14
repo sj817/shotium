@@ -61,7 +61,8 @@ An instance has no system fonts and no sockets. `shot_wasm_fonts.cc` is the font
 
 Text is the native engines' text. Every platform draws and measures with Fontations, with the settings `shot_runtime.cc` names: grayscale antialiasing, unhinted outlines at subpixel positions, contrast 1 and gamma 1.8 (Windows matches fonts with DirectWrite and hands them to Fontations; `shot_font_manager.cc`). Given the same font files, the module and a native engine render the same pixels. The parts that would differ are made not to:
 
-- Fallback asks in Windows' order (`font_cache_wasm.cc`): the font without its bold or italic, then Windows' per-script families and its wide-coverage list from `fonts/win/font_fallback_win.cc`, then the first font the host added that has the character.
+- Fallback asks Windows' questions first, as Linux now does too (`fonts/script_table_fallback.cc`): the font without its bold or italic, then Windows' per-script families and its wide-coverage list from `fonts/win/font_fallback_win.cc`. Only then does each platform ask its own system: DirectWrite, fontconfig, or here the first font the host added that has the character.
+- A capture with no font added is refused (`HasHostFonts()`): Blink treats a text run with no font at all as unreachable and would abort the instance.
 - ICU's default locale is en-US on every platform, so a Han character with no language falls back by the same rule whatever the host's or the browser's language.
 - `system-ui` is the family the host names with `systemFont`, or nothing. A native Windows engine reads it from the desktop: Segoe UI in English, Microsoft YaHei UI in Chinese.
 

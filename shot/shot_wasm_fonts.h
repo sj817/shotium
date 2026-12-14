@@ -29,6 +29,10 @@ sk_sp<SkFontMgr> HostFontManager();
 // many there were. Zero means these are not bytes this engine reads as a font.
 int AddHostFont(base::span<const uint8_t> bytes);
 
+// Whether any font has been added. Without one there is nothing to draw
+// text with, and Blink treats that as unreachable.
+bool HasHostFonts();
+
 }  // namespace shot
 
 #endif  // SHOT_SHOT_WASM_FONTS_H_

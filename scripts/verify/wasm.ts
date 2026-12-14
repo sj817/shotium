@@ -259,10 +259,19 @@ scratch = await mkdtemp(path.join(os.tmpdir(), 'shot-verify-wasm-'));
 try {
   const started = performance.now();
   const {createShotium} = await import(pathToFileURL(packageEntry).href);
-  const shotium = await createShotium();
+  const shotium = await createShotium({fonts: [ahem]});
   console.log(`engine started in ${(performance.now() - started).toFixed(0)} ms`);
   const shoot = (html: string, more: object = {}) =>
       shotium.screenshot(html, {viewport, ...more}) as {image: Uint8Array; missing: string[]};
+
+  await check('an instance with no fonts refuses a capture, and stays usable', async () => {
+    const {createShotium} = await import(pathToFileURL(packageEntry).href);
+    const empty = await createShotium();
+    assert.throws(() => empty.screenshot('<p>text</p>', {viewport}), /no fonts/);
+    empty.addFont(ahem);
+    assert.ok(empty.screenshot('<p style="font:20px Ahem">X</p>', {viewport}).image.length > 0);
+    return 'refused, then rendered once given a font';
+  });
 
   await check('shapes render', () => {
     const image = decodePng(Buffer.from(shoot(shapes).image));
