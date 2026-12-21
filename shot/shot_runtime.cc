@@ -242,8 +242,10 @@ class HeapDiscardableMemoryAllocator final
 };
 #endif  // BUILDFLAG(IS_ASMJS)
 
-// Text is drawn the same way on every platform. The typefaces are Fontations
-// everywhere -- shot_font_manager.h on Windows, the host's fonts in
+#if !BUILDFLAG(IS_MAC)
+// Text is drawn the same way on every platform but macOS, where CoreText draws
+// it and Blink has no WebFontRenderStyle to set. The typefaces are Fontations
+// everywhere else -- shot_font_manager.h on Windows, the host's fonts in
 // WebAssembly, fontconfig's files on Linux -- and these are the settings for
 // all of them, rather than what a host's fontconfig or ClearType configuration
 // says: grayscale antialiasing, glyphs at subpixel positions, advances and
@@ -261,6 +263,7 @@ void SetTextRenderStyle() {
   blink::WebFontRenderStyle::SetAutoHint(false);
   blink::WebFontRenderStyle::SetUseBitmaps(true);
 }
+#endif  // !BUILDFLAG(IS_MAC)
 
 // The mask gamma glyph coverage goes through, named here rather than taken
 // from skia/BUILD.gn, which gives every platform a different pair and
@@ -491,7 +494,9 @@ base::expected<std::unique_ptr<ShotRuntime>, std::string> ShotRuntime::Create(
   // The host's fonts are the only ones there are.
   skia::OverrideDefaultSkFontMgrFactory([] { return HostFontManager(); });
 #endif
+#if !BUILDFLAG(IS_MAC)
   SetTextRenderStyle();
+#endif
 
   // CPU image-filter passes are independent by scanline, but Skia's default
   // executor deliberately runs every task inline.
