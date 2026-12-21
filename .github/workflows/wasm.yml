@@ -17,6 +17,10 @@ name: wasm
 # in the runner's browsers, whose images must be the bytes Node makes.
 
 on:
+  # TEMPORARY: GitHub cannot dispatch a workflow the default branch does not
+  # have. Remove before merging.
+  push:
+    branches: [feat/wasm]
   workflow_dispatch:
   workflow_call:
     outputs:
