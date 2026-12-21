@@ -115,6 +115,8 @@ export interface ScreenshotTiles {
   tiles: ScreenshotTile[];
   /** URLs the document asked for that had not been supplied. */
   missing: string[];
+  /** As in Screenshot. */
+  missingFonts: string[];
   /** What the capture cost; for renderTiles(), the last capture's. */
   stats: CaptureStats;
 }
@@ -124,6 +126,12 @@ export interface Screenshot {
   image: Uint8Array;
   /** URLs the document asked for that had not been supplied. */
   missing: string[];
+  /**
+   * Declared fonts the document uses that were not loaded: text in them is
+   * missing or drawn in another font. After render(), the ones that could not
+   * be loaded.
+   */
+  missingFonts: string[];
   /** What the capture cost; for render(), the last capture's. */
   stats: CaptureStats;
 }
@@ -135,12 +143,15 @@ export interface Screenshot {
  */
 export interface Shotium {
   /**
-   * Adds a font file or collection and returns how many faces it held, each
-   * named instance of a variable font counting as one. An instance has no
-   * fonts but these; the first one added stands in for a generic family
-   * whose font was not added.
+   * Adds fonts and returns how many faces they are, each named instance of a
+   * variable font counting as one. An instance has no fonts but these; the
+   * first one added stands in for a generic family whose font was not added.
+   * Bytes are there at once; a FontSource is loaded by render() when a
+   * document uses it.
    */
-  addFont(bytes: Bytes): number;
+  addFont(font: Font | Font[]): number;
+  /** Bytes of memory the instance has. It grows and never shrinks. */
+  readonly memory: number;
   /**
    * Supplies what documents reference at `url`. Without a `contentType` it
    * is guessed from the URL's extension.
@@ -164,11 +175,61 @@ export interface Shotium {
   renderTiles(html: string | Bytes, options: RenderTilesOptions): Promise<ScreenshotTiles>;
 }
 
+/** A web font, by the descriptors @font-face gives it. */
+export interface WebFont {
+  /** The name documents call it by. */
+  family: string;
+  /** A URL to fetch when the font is used, its bytes, or a function for them. */
+  src: string | URL | Bytes | (() => Bytes | Promise<Bytes>);
+  /** `400`, `'bold'`, or `'100 900'` for a variable font. Default 400. */
+  weight?: number | string;
+  style?: string;
+  stretch?: string;
+  /** `'U+0-FF, U+4E00-9FFF'`: the file is loaded only for these characters. */
+  unicodeRange?: string;
+  /** Used for `src` instead of render()'s fetch. */
+  fetch?: (url: string) => Promise<Response>;
+}
+
+/** An installed font, from systemFonts() or localFonts(). */
+export interface InstalledFont {
+  name: string;
+  faces: {index: number; outline: Uint8Array}[];
+  load(): Promise<Bytes>;
+}
+
+export type FontSource = WebFont | InstalledFont;
+/** A TrueType, OpenType, WOFF or WOFF2 file's bytes, or a font to load on demand. */
+export type Font = Bytes | FontSource;
+
+/**
+ * Node: the fonts installed on this computer, or in `directories`, or just
+ * `files`, in order. Reads what choosing among them takes; a font is loaded
+ * when a document uses it.
+ */
+export function systemFonts(options?: {directories?: string | string[]; files?: string[]}): Promise<InstalledFont[]>;
+
+/**
+ * Browser: the fonts installed on this computer, all or some `families`, in
+ * order. Chromium only, from a page, after a click; the user is asked.
+ */
+export function localFonts(options?: {families?: string | string[]}): Promise<InstalledFont[]>;
+
+/**
+ * The fonts a stylesheet's @font-face rules describe: Google Fonts, Fontsource
+ * or your own. `css` is the stylesheet's URL, or its text, with `base` for the
+ * URLs in it.
+ */
+export function fontsFromCSS(css: string | URL, options?: {
+  base?: string | URL;
+  fetch?: (url: string) => Promise<Response>;
+}): Promise<WebFont[]>;
+
 export interface CreateOptions {
-  /** The compiled module's bytes, or a URL for them. */
-  wasm?: Bytes | string | URL;
+  /** The compiled module's bytes, a URL for them, or the module. */
+  wasm?: Bytes | string | URL | WebAssembly.Module;
   /** Fonts to add before the first capture; the first is the default. */
-  fonts?: Bytes[];
+  fonts?: Font | (Font | Font[])[];
   /**
    * The family CSS `system-ui` means, as a desktop's interface font does for
    * a native engine: `'Segoe UI'` renders like Windows. Unset, `system-ui`
@@ -182,3 +243,27 @@ export interface CreateOptions {
  * keep the result and reuse it.
  */
 export function createShotium(options?: CreateOptions): Promise<Shotium>;
+
+export interface PoolOptions extends CreateOptions {
+  /** How many Workers. Default: one less than the cores, at most 4. */
+  size?: number;
+  /**
+   * An engine whose memory passes this many bytes is replaced after its
+   * capture, which is the only way to give the memory back. Default 1 GiB.
+   */
+  maxMemory?: number;
+}
+
+/**
+ * Engines in Workers: the caller's thread stays free, and `size` documents
+ * render at once. An engine that stops fails its own render and is replaced.
+ * In Node an idle pool does not keep the process running.
+ */
+export interface ShotiumPool {
+  render(html: string | Bytes, options?: RenderOptions): Promise<Screenshot>;
+  renderTiles(html: string | Bytes, options: RenderTilesOptions): Promise<ScreenshotTiles>;
+  /** Stops the Workers. Renders not finished are rejected. */
+  close(): Promise<void>;
+}
+
+export function createPool(options?: PoolOptions): Promise<ShotiumPool>;

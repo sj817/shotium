@@ -106,6 +106,14 @@
 #include "v8/include/cppgc/heap-consistency.h"
 #include "v8/include/cppgc/heap-statistics.h"
 
+#if BUILDFLAG(IS_ASMJS)
+#include "shot/shot_wasm_resources.h"
+#include "third_party/blink/public/web/web_css_origin.h"
+#include "third_party/blink/renderer/core/css/parser/css_parser_context.h"
+#include "third_party/blink/renderer/core/css/style_engine.h"
+#include "third_party/blink/renderer/core/css/style_sheet_contents.h"
+#endif
+
 #if BUILDFLAG(IS_WIN)
 #include <windows.h>
 
@@ -2228,6 +2236,20 @@ base::expected<void, std::string> ShotRenderer::RenderDocument(
         std::move(input.body), blink::KURL(input.url),
         blink::AtomicString(blink::String::FromUtf8(input.charset)));
   }
+#if BUILDFLAG(IS_ASMJS)
+  // The host's declared web fonts. A user sheet, so that a document's own
+  // @font-face of the same name wins.
+  if (blink::Document* document = frame_->GetDocument();
+      document && !HostUserStyle().empty()) {
+    auto* sheet = blink::MakeGarbageCollected<blink::StyleSheetContents>(
+        blink::MakeGarbageCollected<blink::CSSParserContext>(
+            *document, blink::KURL(), /*origin_clean=*/true,
+            blink::Referrer()));
+    sheet->ParseString(blink::String::FromUtf8(HostUserStyle()));
+    document->GetStyleEngine().InjectSheet(blink::g_empty_atom, sheet,
+                                           blink::WebCssOrigin::kUser);
+  }
+#endif
 
   if (stats) {
     stats->setup = base::TimeTicks::Now() - setup_started;

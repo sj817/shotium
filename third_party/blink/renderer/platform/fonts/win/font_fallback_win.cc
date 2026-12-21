@@ -73,6 +73,10 @@ bool TypefaceHasFamilyName(const SkTypeface& typeface, const char* name) {
 
 namespace {
 
+// Counts ResetFallbackFamilies(); a cached answer from an earlier count is
+// asked again.
+unsigned g_fallback_families_generation = 1;
+
 inline bool IsFontPresent(const char* font_name_utf8,
                           const SkFontMgr& font_manager) {
   sk_sp<SkTypeface> tf(
@@ -360,10 +364,10 @@ const char* AvailableColorEmojiFont(const SkFontMgr& font_manager) {
                                             "Segoe UI Symbol"};
   static const char* emoji_font = nullptr;
   // `std::once()` may cause hangs. crbug.com/349456407
-  static bool initialized = false;
-  if (!initialized) {
+  static unsigned initialized = 0;
+  if (initialized != g_fallback_families_generation) {
     emoji_font = FirstAvailableFont(kEmojiFonts, font_manager);
-    initialized = true;
+    initialized = g_fallback_families_generation;
   }
   return emoji_font;
 }
@@ -373,10 +377,10 @@ const char* AvailableMonoEmojiFont(const SkFontMgr& font_manager) {
                                             "Segoe UI Emoji"};
   static const char* emoji_font = nullptr;
   // `std::once()` may cause hangs. crbug.com/349456407
-  static bool initialized = false;
-  if (!initialized) {
+  static unsigned initialized = 0;
+  if (initialized != g_fallback_families_generation) {
     emoji_font = FirstAvailableFont(kEmojiFonts, font_manager);
-    initialized = true;
+    initialized = g_fallback_families_generation;
   }
   return emoji_font;
 }
@@ -386,10 +390,10 @@ const char* FirstAvailableMathFont(const SkFontMgr& font_manager) {
                                            "Code2000"};
   static const char* math_font = nullptr;
   // `std::once()` may cause hangs. crbug.com/349456407
-  static bool initialized = false;
-  if (!initialized) {
+  static unsigned initialized = 0;
+  if (initialized != g_fallback_families_generation) {
     math_font = FirstAvailableFont(kMathFonts, font_manager);
-    initialized = true;
+    initialized = g_fallback_families_generation;
   }
   return math_font;
 }
@@ -399,6 +403,11 @@ const AtomicString& GetColorEmojiFont(const SkFontMgr& font_manager) {
   // from `DEFINE_THREAD_SAFE_STATIC_LOCAL` may cause hangs. crbug.com/349456407
   DEFINE_THREAD_SAFE_STATIC_LOCAL(ThreadSpecific<std::optional<AtomicString>>,
                                   emoji_font, ());
+  static unsigned asked = 1;
+  if (asked != g_fallback_families_generation) {
+    emoji_font->reset();
+    asked = g_fallback_families_generation;
+  }
   if (!emoji_font->has_value()) {
     emoji_font->emplace(AvailableColorEmojiFont(font_manager));
     CHECK(!(**emoji_font).empty() || (**emoji_font).IsNull());
@@ -411,6 +420,11 @@ const AtomicString& GetMonoEmojiFont(const SkFontMgr& font_manager) {
   // from `DEFINE_THREAD_SAFE_STATIC_LOCAL` may cause hangs. crbug.com/349456407
   DEFINE_THREAD_SAFE_STATIC_LOCAL(ThreadSpecific<std::optional<AtomicString>>,
                                   emoji_font, ());
+  static unsigned asked = 1;
+  if (asked != g_fallback_families_generation) {
+    emoji_font->reset();
+    asked = g_fallback_families_generation;
+  }
   if (!emoji_font->has_value()) {
     emoji_font->emplace(AvailableMonoEmojiFont(font_manager));
     CHECK(!(**emoji_font).empty() || (**emoji_font).IsNull());
@@ -423,6 +437,11 @@ const AtomicString& GetMathFont(const SkFontMgr& font_manager) {
   // from `DEFINE_THREAD_SAFE_STATIC_LOCAL` may cause hangs. crbug.com/349456407
   DEFINE_THREAD_SAFE_STATIC_LOCAL(ThreadSpecific<std::optional<AtomicString>>,
                                   math_font, ());
+  static unsigned asked = 1;
+  if (asked != g_fallback_families_generation) {
+    math_font->reset();
+    asked = g_fallback_families_generation;
+  }
   if (!math_font->has_value()) {
     math_font->emplace(FirstAvailableMathFont(font_manager));
     CHECK(!(**math_font).empty() || (**math_font).IsNull());
@@ -470,6 +489,10 @@ const AtomicString& GetFontBasedOnUnicodeBlock(UBlockCode block_code,
 
 }  // namespace
 
+void ResetFallbackFamilies() {
+  ++g_fallback_families_generation;
+}
+
 // FIXME: this is font fallback code version 0.1
 //  - Cover all the scripts
 //  - Get the default font for each script/generic family from the
@@ -506,6 +529,12 @@ const AtomicString& GetFontFamilyForScript(
     Vector<std::optional<AtomicString>> families;
   };
   DEFINE_THREAD_SAFE_STATIC_LOCAL(ThreadSpecific<AtomicFamilies>, families, ());
+  static unsigned asked = 1;
+  const bool changed = asked != g_fallback_families_generation;
+  if (changed) {
+    asked = g_fallback_families_generation;
+    (*families).families.Fill(std::nullopt);
+  }
   std::optional<AtomicString>& family = (*families).families[script];
   if (family) {
     return *family;
@@ -514,6 +543,9 @@ const AtomicString& GetFontFamilyForScript(
   static base::NoDestructor<ScriptToFontMap> script_font_map;
   static std::once_flag once_flag;
   std::call_once(once_flag, [] { InitializeScriptFontMap(*script_font_map); });
+  if (changed) {
+    InitializeScriptFontMap(*script_font_map);
+  }
   family.emplace((*script_font_map)[script].FirstAvailableFont(font_manager));
   return *family;
 }

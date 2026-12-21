@@ -2,18 +2,36 @@
 // native binary. It runs in a Worker, in Node, and anywhere else that has
 // WebAssembly and nothing more: one thread, no SharedArrayBuffer.
 //
-// An instance has no system fonts and no network. Give it fonts with
-// addFont(); give it what a document references with addResource(), or let
-// render() fetch those for you.
+// An instance has no system fonts and no network. Tell it what fonts there
+// are, and render() loads the ones a document uses as it fetches what the
+// document references. Or hand it everything with addFont() and addResource()
+// and call screenshot().
 
 import createModule from './dist/shotium.mjs';
+import {describeSource, isSource} from './fonts.mjs';
+
+export {fontsFromCSS, localFonts, systemFonts} from './fonts.mjs';
+export {createPool} from './pool.mjs';
 
 const encoder = new TextEncoder();
 
-// How many times render() will capture again for resources the previous
-// capture discovered: a stylesheet names a font, which is only asked for once
-// the stylesheet has arrived.
-const MAX_ROUNDS = 6;
+// How many times render() will capture again for what the previous capture
+// discovered: a stylesheet names a font, which is only asked for once the
+// stylesheet has arrived.
+const MAX_ROUNDS = 12;
+
+// Where the engine asks for a declared web font: this, then its slot.
+// shot_wasm_resources.h has the same prefix.
+const FONT_URL = 'https://fonts.shotium.invalid/';
+
+// On a result, for render(): the slots of the fonts that capture lacked.
+const NEEDS = Symbol('needs');
+
+// One SIMD instruction in a module. Without SIMD the engine fails to compile,
+// with a message about a byte offset.
+const SIMD = new Uint8Array([
+  0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 10, 1, 8, 0, 65, 0, 253, 15, 253, 98, 11,
+]);
 
 function toBytes(value, what) {
   if (typeof value === 'string') return encoder.encode(value);
@@ -60,6 +78,11 @@ class Shotium {
   // Set once the module has trapped or aborted: its memory is in whatever
   // state the failure left, so nothing more is asked of it.
   #failure = null;
+  // The fonts declared, by slot, and each load once started.
+  #declared = [];
+  #loads = new Map();
+  #families = new Map();
+  #userStyle = '';
 
   constructor(module) {
     this.#module = module;
@@ -96,9 +119,42 @@ class Shotium {
     }
   }
 
-  // Adds a font file or collection. Returns how many faces it held, a
+  // Bytes of memory the instance has. It grows and never shrinks.
+  get memory() {
+    return this.#module.HEAPU8.length;
+  }
+
+  // Adds a font. Bytes -- a file or collection, WOFF and WOFF2 included --
+  // are there at once; a source is loaded by render() when a document uses
+  // it; an array is each of its fonts. Returns how many faces that is, a
   // variable font counting each named instance.
-  addFont(bytes) {
+  addFont(font) {
+    if (Array.isArray(font)) return font.reduce((faces, one) => faces + this.addFont(one), 0);
+    return isSource(font) ? this.#declare(describeSource(font)) : this.#addBytes(font);
+  }
+
+  #declare(source) {
+    const slot = this.#declared.push(source) - 1;
+    if (source.faces) {
+      return source.faces.reduce((total, {index, outline}) => total + this.#call((module) =>
+          this.#with(module, outline, (pointer, length) =>
+              module._shotium_declare_font(slot, index, pointer, length))), 0);
+    }
+    const {family, css, minWeight, maxWeight, italic, ranges} = source.descriptor;
+    const key = family.toLowerCase();
+    if (!this.#families.has(key)) this.#families.set(key, this.#families.size);
+    this.#userStyle += `@font-face{${css};src:url(${FONT_URL}${slot})}\n`;
+    this.#call((module) => {
+      this.#with(module, toBytes(new Uint32Array(ranges), 'a range'), (pointer) =>
+          module._shotium_declare_web_font(
+              slot, this.#families.get(key), minWeight, maxWeight, italic ? 1 : 0, pointer, ranges.length));
+      this.#with(module, encoder.encode(this.#userStyle), (pointer, length) =>
+          module._shotium_set_user_style(pointer, length));
+    });
+    return 1;
+  }
+
+  #addBytes(bytes) {
     const faces = this.#call((module) => this.#with(module, toBytes(bytes, 'a font'),
         (pointer, length) => module._shotium_add_font(pointer, length)));
     if (!faces) throw new Error('shotium: those bytes are not a font');
@@ -137,14 +193,30 @@ class Shotium {
       for (let index = 0; index < module._shotium_missing_count(); index++) {
         missing.push(module.UTF8ToString(module._shotium_missing_url(index)));
       }
+      const wanted = [];
+      for (let index = 0; index < module._shotium_wanted_font_count(); index++) {
+        wanted.push(module._shotium_wanted_font(index));
+      }
+      // A web font a document names is asked for as a resource. It is not one
+      // to the caller, who declared a font.
+      const named = missing.filter((url) => url.startsWith(FONT_URL))
+          .map((url) => Number(url.slice(FONT_URL.length)));
       const stats = JSON.parse(module.UTF8ToString(module._shotium_stats()));
-      return {...read(module), missing, stats};
+      const result = {
+        ...read(module),
+        missing: missing.filter((url) => !url.startsWith(FONT_URL)),
+        missingFonts: [...new Set([...wanted, ...named])].map((slot) => this.#declared[slot].name),
+        stats,
+      };
+      Object.defineProperty(result, NEEDS, {value: {wanted, named}});
+      return result;
     });
   }
 
   // Renders `html` with what the instance has been given. Returns the encoded
-  // image, the URLs the document asked for that had not been supplied, and
-  // the capture's statistics: the Node package's `stats`, the same names.
+  // image, the URLs the document asked for that had not been supplied, the
+  // declared fonts it uses that are not loaded -- their text is missing or in
+  // another font -- and the capture's statistics: the Node package's `stats`, the same names.
   screenshot(html, options = {}) {
     if (options.tile !== undefined) {
       throw new TypeError('shotium: a request with "tile" is answered by screenshotTiles()');
@@ -197,45 +269,97 @@ class Shotium {
     return this.#fetchAndCapture(html, options, () => this.screenshotTiles(html, options));
   }
 
+  // Loads a declared font once, however many captures ask for it: under its
+  // URL for documents that name it, or for the engine to fall back on.
+  // Resolves to whether it is there.
+  #loadFont(slot, named, fetcher) {
+    const key = named ? `url ${slot}` : slot;
+    if (!this.#loads.has(key)) {
+      const {load, faces} = this.#declared[slot];
+      this.#loads.set(key, (async () => {
+        try {
+          const bytes = toBytes(await load(fetcher), 'a font');
+          if (named) {
+            this.addResource(FONT_URL + slot, bytes);
+          } else if (!this.#call((module) => this.#with(module, bytes, (pointer, length) =>
+              module._shotium_load_font(slot, pointer, length)))) {
+            throw new Error('those bytes are not that font');
+          }
+          return true;
+        } catch (error) {
+          if (this.#failure) throw error;
+          // An installed font that cannot be read is as good as absent, and
+          // staying declared it would draw nothing. A web font may be there
+          // next time: a later render() asks again.
+          if (faces) this.#call((module) => module._shotium_drop_font(slot));
+          this.#loads.delete(key);
+          return false;
+        }
+      })());
+    }
+    return this.#loads.get(key);
+  }
+
   async #fetchAndCapture(html, options, capture) {
     const fetcher = options.fetch ?? globalThis.fetch;
     const failed = new Set();
-    const supply = async (missing) => {
-      const wanted = missing.filter((url) => !failed.has(url));
-      if (!wanted.length || !fetcher) return false;
-      await Promise.all(wanted.map(async (url) => {
-        try {
-          const response = await fetcher(url);
-          if (!response.ok) throw new Error(String(response.status));
-          this.addResource(url, await response.arrayBuffer(),
-              response.headers.get('content-type') ?? '');
-        } catch (error) {
-          if (this.#failure) throw error;
-          failed.add(url);
-        }
-      }));
+    const lost = new Set();
+    // Brings what a capture lacked; false when there is nothing new to bring.
+    const supply = async (result) => {
+      const urls = fetcher ? result.missing.filter((url) => !failed.has(url)) : [];
+      const {wanted, named} = result[NEEDS];
+      const fonts = [...wanted.map((slot) => [slot, false]), ...named.map((slot) => [slot, true])]
+          .filter(([slot]) => !failed.has(slot));
+      if (!urls.length && !fonts.length) return false;
+      await Promise.all([
+        ...urls.map(async (url) => {
+          try {
+            const response = await fetcher(url);
+            if (!response.ok) throw new Error(String(response.status));
+            this.addResource(url, await response.arrayBuffer(),
+                response.headers.get('content-type') ?? '');
+          } catch (error) {
+            if (this.#failure) throw error;
+            failed.add(url);
+          }
+        }),
+        ...fonts.map(async ([slot, isNamed]) => {
+          if (await this.#loadFont(slot, isNamed, fetcher)) return;
+          failed.add(slot);
+          lost.add(this.#declared[slot].name);
+        }),
+      ]);
       return true;
     };
     for (let round = 0; round < MAX_ROUNDS; round++) {
-      const {missing} = this.#run('_shotium_probe', html, options, () => ({}));
-      if (!await supply(missing)) break;
+      if (!await supply(this.#run('_shotium_probe', html, options, () => ({})))) break;
     }
     let result;
     for (let round = 0; round < MAX_ROUNDS; round++) {
       result = capture();
-      if (!await supply(result.missing)) break;
+      if (!await supply(result)) break;
     }
+    result.missingFonts = [...new Set([...result.missingFonts, ...lost])];
     return result;
   }
 }
 
 // Loads the module and starts the engine. `wasm` is the compiled module's
-// bytes or a URL for them; by default shotium.wasm is fetched from beside the
+// bytes, a URL for them or a WebAssembly.Module; by default shotium.wasm is fetched from beside the
 // loader. `systemFont` is the family CSS `system-ui` means. Blink starts once
 // per instance, so keep the result and reuse it.
 export async function createShotium({wasm, fonts = [], systemFont} = {}) {
+  if (!WebAssembly.validate(SIMD)) {
+    throw new Error('shotium: this host has no WebAssembly SIMD, which the engine needs: ' +
+        'Chrome or Edge 91, Firefox 89, Safari 16.4, Node 16.4 or later');
+  }
   const settings = {};
-  if (wasm instanceof ArrayBuffer || ArrayBuffer.isView(wasm)) {
+  if (wasm instanceof WebAssembly.Module) {
+    settings.instantiateWasm = (imports, done) => {
+      WebAssembly.instantiate(wasm, imports).then((instance) => done(instance, wasm));
+      return {};
+    };
+  } else if (wasm instanceof ArrayBuffer || ArrayBuffer.isView(wasm)) {
     settings.wasmBinary = wasm;
   } else if (wasm !== undefined) {
     settings.locateFile = () => String(wasm);
@@ -252,6 +376,6 @@ export async function createShotium({wasm, fonts = [], systemFont} = {}) {
     module._shotium_set_system_font(pointer, name.length);
     module._free(pointer);
   }
-  for (const font of fonts) shotium.addFont(font);
+  shotium.addFont([fonts].flat(Infinity));
   return shotium;
 }

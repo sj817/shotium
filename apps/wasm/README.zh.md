@@ -11,6 +11,7 @@
 ```sh
 pnpm build:wasm        # 生成 apps/wasm/dist/shotium.mjs 和 shotium.wasm
 pnpm verify:wasm       # 在 Node 下检查，并与 out/Shot 的原生引擎对比
+pnpm verify:wasm-browser   # 在本机已安装的浏览器里检查
 ```
 
 ## 用法
@@ -18,24 +19,57 @@ pnpm verify:wasm       # 在 Node 下检查，并与 out/Shot 的原生引擎对
 ```js
 import {createShotium} from './apps/wasm/index.mjs';
 
-const shotium = await createShotium();
-shotium.addFont(await (await fetch('/fonts/Inter.ttf')).arrayBuffer());
+const shotium = await createShotium({fonts: [{family: 'Inter', src: '/fonts/Inter.woff2'}]});
 
 const {image} = await shotium.render('<h1>Hello</h1>', {viewport: {width: 600, height: 200}});
 ```
 
 `createShotium()` 启动引擎，模块编译完成后大约需要 50 ms。每个实例里 Blink 只能启动一次，所以拿到结果后请一直复用：第一张图要付冷缓存的代价，之后的会快好几倍。
 
+### 放进 Worker，或者开多个
+
+渲染会占住所在线程直到完成。引擎池把引擎放进 Worker 里，浏览器和 Node 都能用：页面不会卡住，还能同时渲染 `size` 个文档。
+
+```js
+const pool = await createPool({size: 2, fonts: await fontsFromCSS('/fonts.css')});
+const {image} = await pool.render(html, {viewport: {width: 600, height: 200}});
+await pool.close();
+```
+
+某个引擎出了致命错误，只有它正在做的那次渲染失败，引擎池会换一个新的。内存超过 `maxMemory`（默认 1 GiB）的引擎也会被换掉，因为 WebAssembly 的内存只有销毁实例才会归还。每个引擎各自保存一份用到的字体。
+
+在浏览器里，`fetch` 要对方站点允许（CORS）才能跨域读取。对方不允许时，请给 `render()` 传一个走你自己服务器的 `fetch`。
+
 ### 实例里没有的东西
 
 | | 原生引擎 | 这个模块 |
 |---|---|---|
-| 字体 | 系统字体 | 只有 `addFont()` 给进来的 |
+| 字体 | 系统字体 | 由你声明，文档用到时才加载 |
 | 子资源 | 走网络获取 | 用 `addResource()` 提供，或者交给 `render()` 去取 |
 | 线程 | 光栅和编码有线程池 | 一个 |
 | HEIC/HEIF 图片 | 通过系统里的 libheif 解码 | 不解码：libheif 是 LGPL 许可，而且 Chrome 本身也不显示 HEIC |
 
-**字体。** 字体族可以用它字体文件里的任何一个名字找到，本地化的名字也算（`微软雅黑` 和 `Microsoft YaHei` 都行）；可变字体的每个命名实例都单独算一个字面，和桌面系统列出它们的方式一样。通用字体族的含义和 Chrome 相同：`serif` 是 Times New Roman，`sans-serif` 是 Arial，`monospace` 是 Courier New；这些字体没有添加时，由第一个添加的字体顶替。`system-ui` 指向 `systemFont` 给的字体族，不给就不匹配任何字体。文档的字体里都没有的字符，按 Windows 和 Linux 的方式去找：先找 Windows 为这种文字指定的字体族，再按添加顺序在所有字体里找。实例里至少要有一个字体：还没调用过 `addFont()` 就截图，会直接报错。
+**字体。** 只需说明有哪些字体，`render()` 会自己加载文档用到的那些。
+
+```js
+import {createShotium, fontsFromCSS, localFonts, systemFonts} from './apps/wasm/index.mjs';
+
+await createShotium({fonts: await systemFonts()});               // Node：本机已安装的字体
+await createShotium({fonts: await localFonts()});                // Chromium，需用户点击：同上
+await createShotium({fonts: await fontsFromCSS('/fonts.css')});  // 任何 @font-face 样式表
+await createShotium({fonts: [
+  {family: 'Inter', src: '/fonts/Inter.woff2', weight: '100 900'},
+  {family: 'Noto Sans SC', src: '/fonts/sc-1.woff2', unicodeRange: 'U+4E00-9FFF'},
+]});
+```
+
+- `systemFonts()` 只读每个文件的名称和字符表，不读字形：在一台台式机上，392 个文件用了 0.3 秒、8 MB，之后渲染一行五种文字只加载了其中 7 个。可以传 `directories`，也可以用 `files` 自己指定文件和顺序。
+- 网页字体在文档点名时加载；别的字体都没有的字符，只要落在它的 `unicodeRange` 里，也会加载它。文档自己写了同名 `@font-face` 时，以文档的为准。Google Fonts 和 Fontsource 的样式表可以直接交给 `fontsFromCSS()`。
+- 出来的图和一次加载全部已声明字体时相同，与之前渲染过什么无关。
+- `addFont()` 可以随时再添加以上任何一种，也接受字体文件的字节：TrueType、OpenType、WOFF、WOFF2。同步的 `screenshot()` 不加载任何东西，要用它就得直接给字节。
+- 加载失败的字体会列在 `missingFonts` 里。
+
+字体族可以用它字体文件里的任何一个名字找到，本地化的名字也算（`微软雅黑` 和 `Microsoft YaHei` 都行）；可变字体的每个命名实例都单独算一个字面，和桌面系统列出它们的方式一样。通用字体族的含义和 Chrome 相同：`serif` 是 Times New Roman，`sans-serif` 是 Arial，`monospace` 是 Courier New；这些字体没有添加时，由第一个添加的字体顶替。`system-ui` 指向 `systemFont` 给的字体族，不给就不匹配任何字体。文档的字体里都没有的字符，按 Windows 和 Linux 的方式去找：先找 Windows 为这种文字指定的字体族，再按添加顺序在所有字体里找。实例里至少要有一个字体，一个都没有就截图会直接报错。
 
 **子资源。** 对 WebAssembly 的同步调用没法等宿主，所以渲染需要的东西要提前给。`screenshot()` 用已经提供的资源渲染，并返回文档请求了但没找到的 URL。`render()` 替你做完这件事：它先只排版、不绘制，看文档请求了哪些资源，用 `fetch` 取回来交给引擎；如此重复，直到不再有新的请求，最后只截一次图。取不回来的会留在 `missing` 里。
 
@@ -46,7 +80,8 @@ const {image} = await shotium.render('<h1>Hello</h1>', {viewport: {width: 600, h
 ## 接口
 
 ```ts
-createShotium(options?: {wasm?: Bytes | string | URL, fonts?: Bytes[], systemFont?: string}): Promise<Shotium>
+createShotium(options?: {wasm?: Bytes | string | URL | WebAssembly.Module, fonts?: Font[], systemFont?: string}): Promise<Shotium>
+createPool(options?: {...the same, size?: number, maxMemory?: number}): Promise<ShotiumPool>
 ```
 
 - `wasm`：编译好的模块字节，或者它的 URL。默认从加载器旁边加载 `shotium.wasm`。
@@ -54,13 +89,13 @@ createShotium(options?: {wasm?: Bytes | string | URL, fonts?: Bytes[], systemFon
 - `systemFont`：CSS `system-ui` 指向的字体族，也就是原生引擎从桌面系统读到的界面字体：英文 Windows 上是 `'Segoe UI'`，中文 Windows 上是 `'Microsoft YaHei UI'`。
 
 ```ts
-shotium.addFont(bytes): number
+shotium.addFont(font | fonts): number
 shotium.addResource(url, bytes, contentType?): void
 shotium.clearResources(): void
-shotium.screenshot(html, options?): {image: Uint8Array, missing: string[], stats: CaptureStats}
-shotium.render(html, options?): Promise<{image: Uint8Array, missing: string[], stats: CaptureStats}>
-shotium.screenshotTiles(html, options): {tiles: Tile[], missing: string[], stats: CaptureStats}
-shotium.renderTiles(html, options): Promise<{tiles: Tile[], missing: string[], stats: CaptureStats}>
+shotium.screenshot(html, options?): {image: Uint8Array, missing: string[], missingFonts: string[], stats: CaptureStats}
+shotium.render(html, options?): Promise<{image: Uint8Array, missing: string[], missingFonts: string[], stats: CaptureStats}>
+shotium.screenshotTiles(html, options): {tiles: Tile[], missing: string[], missingFonts: string[], stats: CaptureStats}
+shotium.renderTiles(html, options): Promise<{tiles: Tile[], missing: string[], missingFonts: string[], stats: CaptureStats}>
 ```
 
 `stats` 和 Node 包的一样：请求数、字节数，以及各阶段的毫秒数。分块方法对应 Node 包的 `screenshotTiles()`：用 `options.tile.height` 把截图区域切成多块，每块最多 32,000 CSS 像素高，各自单独编码；`x`、`y`、`width`、`height` 是这一块在文档里的位置，单位是 CSS 像素。所有分块来自同一次加载和排版。

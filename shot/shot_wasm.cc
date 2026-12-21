@@ -92,6 +92,7 @@ int RunCapture(const char* request,
   engine.error.clear();
   engine.stats = "{}";
   shot::ClearMissingHostResources();
+  shot::ClearWantedHostFonts();
   if (!engine.runtime) {
     engine.error = "the engine has not been started";
     return -1;
@@ -100,6 +101,10 @@ int RunCapture(const char* request,
   // text and no font to draw it would reach Blink's FontCache::
   // CrashWithFontInfo() and abort the instance; say what is missing instead.
   if (!shot::HasHostFonts()) {
+    if (probe && !shot::WantedHostFonts().empty()) {
+      // One is declared; its bytes are the first thing the host has to bring.
+      return 0;
+    }
     engine.error =
         "this instance has no fonts: add at least one with addFont() first";
     return -1;
@@ -179,6 +184,56 @@ EMSCRIPTEN_KEEPALIVE int shotium_start() {
 EMSCRIPTEN_KEEPALIVE int shotium_add_font(const uint8_t* data, size_t size) {
   // SAFETY: the host passes `size` readable bytes at `data`.
   return shot::AddHostFont(UNSAFE_BUFFERS(base::span(data, size)));
+}
+
+// Declares fonts the host can load when a document uses them; shot_wasm_fonts.h
+// says how. `slot` is the host's number for the file.
+EMSCRIPTEN_KEEPALIVE int shotium_declare_font(int slot,
+                                              int index,
+                                              const uint8_t* outline,
+                                              size_t size) {
+  // SAFETY: the host passes `size` readable bytes at `outline`.
+  return shot::DeclareHostFont(slot, index,
+                               UNSAFE_BUFFERS(base::span(outline, size)));
+}
+
+EMSCRIPTEN_KEEPALIVE void shotium_declare_web_font(int slot,
+                                                   int family,
+                                                   int min_weight,
+                                                   int max_weight,
+                                                   int italic,
+                                                   const uint32_t* ranges,
+                                                   size_t count) {
+  // SAFETY: the host passes `count` readable values at `ranges`.
+  shot::DeclareHostWebFont(slot, family, min_weight, max_weight, italic != 0,
+                           UNSAFE_BUFFERS(base::span(ranges, count)));
+}
+
+// The declared fonts the last capture used and that are not loaded, by slot.
+EMSCRIPTEN_KEEPALIVE size_t shotium_wanted_font_count() {
+  return shot::WantedHostFonts().size();
+}
+
+EMSCRIPTEN_KEEPALIVE int shotium_wanted_font(size_t index) {
+  return shot::WantedHostFonts().at(index);
+}
+
+// Supplies a declared font. Returns 0 if the bytes are not that font.
+EMSCRIPTEN_KEEPALIVE int shotium_load_font(int slot,
+                                           const uint8_t* data,
+                                           size_t size) {
+  // SAFETY: the host passes `size` readable bytes at `data`.
+  return shot::LoadHostFont(slot, UNSAFE_BUFFERS(base::span(data, size)));
+}
+
+EMSCRIPTEN_KEEPALIVE void shotium_drop_font(int slot) {
+  shot::DropHostFont(slot);
+}
+
+// A stylesheet every document has besides its own, below them in the cascade:
+// the @font-face rules of the fonts the host declared.
+EMSCRIPTEN_KEEPALIVE void shotium_set_user_style(const char* css, size_t size) {
+  shot::SetHostUserStyle(std::string_view(css, size));
 }
 
 // Names the family CSS `system-ui` means: what a desktop's interface font is

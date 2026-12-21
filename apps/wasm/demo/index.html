@@ -23,7 +23,7 @@
   button.primary { border-color: var(--accent); background: var(--accent); color: #fff; }
   button:disabled { opacity: .5; cursor: default; }
   #status { margin-top: 12px; color: var(--muted); min-height: 1.5em; }
-  #fonts { margin: 6px 0 0; padding: 0; list-style: none; color: var(--muted); }
+  #fonts { margin: 6px 0 0; color: var(--muted); }
   #result { max-width: 100%; border: 1px solid var(--line); border-radius: 8px; background:
             repeating-conic-gradient(#eceef6 0% 25%, #fff 0% 50%) 50% / 16px 16px; }
   #missing { color: #b3402a; }
@@ -41,7 +41,7 @@
       <input id="fontFiles" type="file" accept=".ttf,.otf,.ttc,.woff,.woff2" multiple>
       <button id="localFonts" type="button">Use this computer's fonts</button>
     </div>
-    <ul id="fonts"><li>None yet. An instance has no fonts until it is given some; the first is the default.</li></ul>
+    <p id="fonts">None yet. The first one is the default.</p>
 
     <label for="html">Document</label>
     <textarea id="html" spellcheck="false"></textarea>
@@ -52,7 +52,7 @@
       <input id="height" type="number" value="260" min="1" max="4096" aria-label="Height">
       <button id="render" class="primary" type="button" disabled>Render</button>
     </div>
-    <div id="status" role="status">Starting the engine…</div>
+    <div id="status" role="status"></div>
   </section>
   <section>
     <label>Image</label>
@@ -61,6 +61,7 @@
   </section>
 </main>
 <script type="module">
+import {createPool, localFonts} from '../index.mjs';
 const $ = (id) => document.getElementById(id);
 $('html').value = `<style>
   body { margin: 0; font-family: sans-serif; background: #f4f1ea; }
@@ -77,74 +78,68 @@ $('html').value = `<style>
   <div class="bar"></div>
 </div>`;
 
-const worker = new Worker(new URL('./worker.mjs', import.meta.url), {type: 'module'});
-let fonts = 0;
+// One engine in a Worker. Its fonts are given when it starts, so another
+// choice of fonts is another engine.
+let pool;
+let fonts = [];
 let lastUrl;
 
 function status(text) { $('status').textContent = text; }
 
-function addFont(name, bytes) {
-  worker.postMessage({type: 'font', name, bytes}, [bytes]);
+async function start() {
+  $('render').disabled = true;
+  status('Starting the engine…');
+  const started = performance.now();
+  await pool?.close();
+  pool = await createPool({size: 1, fonts});
+  status(`Engine ready in ${(performance.now() - started).toFixed(0)} ms.`);
+  $('render').disabled = !fonts.length;
 }
 
-worker.addEventListener('message', ({data}) => {
-  if (data.type === 'ready') {
-    status(`Engine ready in ${data.ms.toFixed(0)} ms. Add a font, then render.`);
-    $('render').disabled = false;
-  } else if (data.type === 'font') {
-    if (fonts++ === 0) $('fonts').textContent = '';
-    const item = document.createElement('li');
-    item.textContent = `${data.name} (${data.faces} face${data.faces === 1 ? '' : 's'})`;
-    $('fonts').append(item);
-  } else if (data.type === 'image') {
-    if (lastUrl) URL.revokeObjectURL(lastUrl);
-    lastUrl = URL.createObjectURL(new Blob([data.image], {type: data.mime}));
-    // Made on the first image, so the page never holds one with no source.
-    const image = $('result') ?? Object.assign(document.createElement('img'),
-        {id: 'result', alt: 'The rendered document'});
-    image.src = lastUrl;
-    $('output').replaceChildren(image);
-    $('missing').textContent = data.missing.length ? `Not found: ${data.missing.join(', ')}` : '';
-    status(`Rendered in ${data.ms.toFixed(0)} ms, ${data.image.byteLength.toLocaleString()} bytes.`);
-    $('render').disabled = false;
-  } else if (data.type === 'error') {
-    status(`Error: ${data.message}`);
-    $('render').disabled = false;
+// Shows what went wrong instead of leaving the page waiting.
+const reporting = (work) => async (event) => {
+  try {
+    await work(event);
+  } catch (error) {
+    status(`Error: ${error.message}`);
+    $('render').disabled = !fonts.length;
   }
-});
+};
 
-$('fontFiles').addEventListener('change', async (event) => {
-  for (const file of event.target.files) addFont(file.name, await file.arrayBuffer());
-});
+$('fontFiles').addEventListener('change', reporting(async (event) => {
+  const files = [...event.target.files];
+  fonts = await Promise.all(files.map((file) => file.arrayBuffer()));
+  $('fonts').textContent = files.map((file) => file.name).join(', ');
+  await start();
+}));
 
-$('localFonts').addEventListener('click', async () => {
-  if (!('queryLocalFonts' in window)) {
-    status('This browser cannot list local fonts; choose font files instead.');
-    return;
-  }
-  // A Latin default first, then something with Chinese, Japanese and Korean.
-  const wanted = ['Arial', 'Helvetica', 'Segoe UI', 'Microsoft YaHei', 'PingFang SC', 'Noto Sans CJK SC'];
-  const available = await window.queryLocalFonts();
-  const seen = new Set();
-  for (const family of wanted) {
-    for (const font of available.filter((candidate) => candidate.family === family)) {
-      if (seen.has(font.postscriptName)) continue;
-      seen.add(font.postscriptName);
-      addFont(font.fullName, await (await font.blob()).arrayBuffer());
-    }
-  }
-  if (!seen.size) status('None of the usual families were found; choose font files instead.');
-});
+$('localFonts').addEventListener('click', reporting(async () => {
+  fonts = await localFonts();
+  $('fonts').textContent = `${fonts.length} installed fonts; the ones a document uses are loaded.`;
+  await start();
+}));
 
-$('render').addEventListener('click', () => {
+$('render').addEventListener('click', reporting(async () => {
   $('render').disabled = true;
   status('Rendering…');
-  worker.postMessage({
-    type: 'render',
-    html: $('html').value,
-    options: {viewport: {width: Number($('width').value), height: Number($('height').value)}, file: location.href},
+  const started = performance.now();
+  const {image, missing, missingFonts} = await pool.render($('html').value, {
+    viewport: {width: Number($('width').value), height: Number($('height').value)}, file: location.href,
   });
-});
+  if (lastUrl) URL.revokeObjectURL(lastUrl);
+  lastUrl = URL.createObjectURL(new Blob([image], {type: 'image/png'}));
+  // Made on the first image, so the page never holds one with no source.
+  const element = $('result') ?? Object.assign(document.createElement('img'),
+      {id: 'result', alt: 'The rendered document'});
+  element.src = lastUrl;
+  $('output').replaceChildren(element);
+  const lacking = [...missing, ...missingFonts];
+  $('missing').textContent = lacking.length ? `Not found: ${lacking.join(', ')}` : '';
+  status(`Rendered in ${(performance.now() - started).toFixed(0)} ms, ${image.byteLength.toLocaleString()} bytes.`);
+  $('render').disabled = false;
+}));
+
+status('Choose fonts to start.');
 </script>
 </body>
 </html>

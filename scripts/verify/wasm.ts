@@ -38,6 +38,7 @@ const cli = cac('pnpm verify:wasm')
     .option('--native <exe>', 'engine to compare with', {default: `out/Shot/${exeName}`})
     .option('--skip-native', 'check the module on its own')
     .option('--no-fixtures', 'skip comparing every test page with the native engine')
+    .option('--captures <n>', 'how long the long run is', {default: 1000})
     .option('--fonts <dir>', 'font files for the comparison: on Linux the only ones the native engine sees');
 cli.command('', 'check the WebAssembly engine').action(() => {});
 cli.help();
@@ -169,8 +170,10 @@ async function compareFixtures(exe: string, fontsDir: string | undefined): Promi
   // menu font; Linux leaves it unset, and so does the module then.
   const systemFont = process.platform === 'win32' ? await windowsMenuFont() : undefined;
   const env = nativeEnvironment(fontsDir);
-  const {createShotium} = await import(pathToFileURL(packageEntry).href);
+  const {createShotium, systemFonts} = await import(pathToFileURL(packageEntry).href);
   const shotium = await createShotium({fonts, systemFont});
+  // The same files, declared and loaded only as pages use them.
+  const lazy = await createShotium({fonts: await systemFonts({files}), systemFont});
 
   const textSample = path.join(scratch, 'text.html');
   await writeFile(textSample, `<!doctype html><meta charset="utf-8"><style>body{margin:8px;color:#111}p{margin:0 0 6px;white-space:nowrap}</style>` +
@@ -192,6 +195,7 @@ async function compareFixtures(exe: string, fontsDir: string | undefined): Promi
   };
   await check(`every test page matches the native engine (system-ui: ${systemFont})`, async () => {
     const differing: string[] = [];
+    const eager = new Map<string, Buffer>();
     for (const page of pages) {
       const out = path.join(scratch, 'fixture.png');
       await execa(exe, ['--file', page.file, '--width', String(page.width), '--height', String(page.height),
@@ -199,13 +203,24 @@ async function compareFixtures(exe: string, fontsDir: string | undefined): Promi
       const {image} = await shotium.render(readFileSync(page.file), {
         file: page.url, fetch: fromDisk, viewport: {width: page.width, height: page.height}, fullPage: !!page.fullPage,
       });
+      eager.set(page.name, Buffer.from(image));
       const result = measure(decodePng(await readFile(out)), decodePng(Buffer.from(image)));
       if (result.kind !== 'diff' || result.moved !== 0) {
         differing.push(`${page.name}: ${result.kind === 'diff' ? `${result.moved} px, worst ${result.worst}` : result.kind}`);
       }
     }
+    // In the other order, so that an image which depended on what had been
+    // loaded before it would show.
+    for (const page of pages.toReversed()) {
+      const {image, missingFonts} = await lazy.render(readFileSync(page.file), {
+        file: page.url, fetch: fromDisk, viewport: {width: page.width, height: page.height}, fullPage: !!page.fullPage,
+      });
+      if (missingFonts.length) differing.push(`${page.name}: could not load ${missingFonts.join(', ')}`);
+      if (!Buffer.from(image).equals(eager.get(page.name)!)) differing.push(`${page.name}: fonts on demand`);
+    }
     assert.deepEqual(differing, [], differing.join('; '));
-    return `${pages.length} pages, ${fonts.length} font files`;
+    return `${pages.length} pages, ${fonts.length} font files, given and on demand; ` +
+        `memory ${(shotium.memory / 1048576).toFixed(0)} and ${(lazy.memory / 1048576).toFixed(0)} MiB`;
   });
 
   // The options a capture can take, on one page with text, shadows, a
@@ -355,6 +370,87 @@ try {
         '<body style="margin:0;font:40px/1 Ahem;color:#293151">X').image));
     assert.deepEqual(pixel(image, 20, 20).slice(0, 3), [0x29, 0x31, 0x51]);
     return 'Ahem';
+  });
+
+  const roboto = readFileSync(resolve('apps/benchmark/fixtures/assets/Roboto-Regular.woff2'));
+
+  await check('a WOFF2 font can be added, and later fonts take effect', async () => {
+    const one = await createShotium({fonts: [ahem]});
+    const html = '<body style="font:30px Roboto,Ahem">text';
+    const before = one.screenshot(html, {viewport}).image;
+    assert.equal(one.addFont(roboto), 1);
+    const after = one.screenshot(html, {viewport}).image;
+    assert.ok(!Buffer.from(before).equals(Buffer.from(after)), 'the font added second was not used');
+    return 'Roboto';
+  });
+
+  await check('a declared web font is loaded for the characters it covers', async () => {
+    const asked: string[] = [];
+    const source = (family: string, unicodeRange: string, bytes: Uint8Array) =>
+        ({family, unicodeRange, src: () => (asked.push(`${family} ${unicodeRange}`), bytes)});
+    const one = await createShotium({fonts: [
+      source('Other', 'U+0-FF', ahem), source('Roboto', 'U+0-7F', roboto), source('Roboto', 'U+400-4FF', roboto),
+    ]});
+    const named = await one.render('<body style="font:30px Roboto">text', {viewport});
+    assert.deepEqual(named.missingFonts, []);
+    assert.ok([...new Set(asked)].join() === 'Other U+0-FF,Roboto U+0-7F', `loaded ${asked.join(', ')}`);
+    // (An instance always loads its default.) What the document itself would
+    // get from the same rule:
+    const own = await createShotium({fonts: [roboto]});
+    const same = own.screenshot(`<style>@font-face{font-family:Roboto;src:url(${dataUrl('font/woff2', roboto)})}</style>` +
+        '<body style="font:30px Roboto">text', {viewport});
+    assert.ok(Buffer.from(named.image).equals(Buffer.from(same.image)), 'not the image @font-face gives');
+    // Not named: the default font lacks the letter, and the engine falls
+    // back on the file declared for it.
+    const fallback = await one.render('<body style="font:30px serif">\u0416', {viewport});
+    assert.ok(asked.includes('Roboto U+400-4FF'), 'the Cyrillic file was not loaded');
+    assert.deepEqual(fallback.missingFonts, []);
+    return asked.join(', ');
+  });
+
+  await check('a font that cannot be loaded is reported, and the page still renders', async () => {
+    const one = await createShotium({fonts: [ahem, {family: 'Gone', src: () => { throw new Error('gone'); }}]});
+    const {image, missingFonts} = await one.render('<body style="font:30px Gone,Ahem">X', {viewport});
+    assert.deepEqual(missingFonts, ['Gone']);
+    assert.ok(image.length > 0);
+    return missingFonts.join();
+  });
+
+  await check('a pool renders at once what one engine renders in turn', async () => {
+    const {createPool} = await import(pathToFileURL(packageEntry).href);
+    const fonts = [ahem, {family: 'Roboto', src: () => roboto}];
+    const pool = await createPool({size: 3, fonts});
+    try {
+      const one = await createShotium({fonts});
+      const fetcher = async () => new Response(checker, {headers: {'content-type': 'image/png'}});
+      const pages = Array.from({length: 12}, (_, i) =>
+          `<body style="font:${20 + i}px Roboto">page ${i}<img src="http://verify.invalid/${i}.png">`);
+      const pooled = await Promise.all(pages.map((html) => pool.render(html, {viewport, fetch: fetcher})));
+      for (const [i, html] of pages.entries()) {
+        const alone = await one.render(html, {viewport, fetch: fetcher});
+        assert.deepEqual(pooled[i].missing, []);
+        assert.ok(Buffer.from(pooled[i].image).equals(Buffer.from(alone.image)), `page ${i} differs`);
+      }
+      await assert.rejects(pool.render('<p>x', {viewport: {width: -1}}));
+      await pool.render('<p>x', {viewport});
+      return `${pages.length} pages on 3 engines`;
+    } finally {
+      await pool.close();
+    }
+  });
+
+  await check('memory settles over a long run', async () => {
+    const one = await createShotium({fonts: [ahem, roboto]});
+    const shot = (i: number) => one.screenshot(
+        `<title>${i}</title><style>.c${i}{color:#${(i * 7919 % 0xffffff).toString(16).padStart(6, '0')}}</style>` +
+        `<body style="font:${12 + i % 30}px Roboto">${`<p class="c${i}">line ${i}</p>`.repeat(50)}` +
+        `<img src="${dataUrl('image/png', checker)}">`, {viewport, fullPage: true});
+    const count = Number(options.captures);
+    for (let i = 0; i < count / 2; i++) shot(i);
+    const half = one.memory;
+    for (let i = count / 2; i < count; i++) shot(i);
+    assert.ok(one.memory <= half * 1.1, `${half} bytes half way, ${one.memory} at the end`);
+    return `${count} captures, ${(one.memory / 1048576).toFixed(0)} MiB`;
   });
 
   if (native) {

@@ -30,7 +30,15 @@ namespace shot {
 void AddHostResource(const GURL& url,
                      std::string_view content_type,
                      base::span<const uint8_t> bytes);
+// Forgets them all, but not the declared web fonts, which are under
+// kHostFontUrlPrefix and belong to the instance.
+inline constexpr std::string_view kHostFontUrlPrefix =
+    "https://fonts.shotium.invalid/";
 void ClearHostResources();
+
+// CSS every document gets as a user style sheet.
+void SetHostUserStyle(std::string_view css);
+const std::string& HostUserStyle();
 
 // The answer to a request for `url`, in the form a network fetch gives it.
 FetchResult LoadHostResource(const GURL& url);

@@ -70,7 +70,17 @@ The comparison that holds this is a native and a WebAssembly render of every pag
 
 ## CI
 
-[wasm.yml](../../.github/workflows/wasm.yml) builds the module on Linux and runs that comparison against the Windows and Linux engines at the same fingerprint, which `engine.yml` finds or builds. Windows uses the runner's fonts; Linux gets one directory -- the Microsoft core fonts for the families Chrome's generic ones name, Noto CJK and Noto Color Emoji -- shared by both sides. A cold build took 28 minutes on the runner's four cores. The build directory travels as `build-dir-wasm` and is saved whether or not ninja finished, so a run that stalls leaves the next one its objects. On a Linux host `build:wasm` adds `build/args/shot-wasm-linux-host.gn`: the generators are Linux programs there.
+[wasm.yml](../../.github/workflows/wasm.yml) builds the module on Linux and runs that comparison against the Windows and Linux engines at the same fingerprint, which `engine.yml` finds or builds. Windows uses the runner's fonts; Linux gets one directory -- the Microsoft core fonts for the families Chrome's generic ones name, Noto CJK and Noto Color Emoji -- shared by both sides. A cold build took 28 minutes on the runner's four cores. The build directory travels as `build-dir-wasm` and is saved whether or not ninja finished, so a run that stalls leaves the next one its objects. Both parity jobs also run `verify:wasm-browser`, which compares the images a pool makes in Chrome, Edge and Firefox with Node's, byte for byte. On a Linux host `build:wasm` adds `build/args/shot-wasm-linux-host.gn`: the generators are Linux programs there.
+
+## Fonts on demand
+
+A host declares fonts and loads the ones a layout uses (`shot/shot_wasm_fonts.h`, `apps/wasm/fonts.mjs`). The rule is that the image is the one an instance holding all of them would make.
+
+- An installed font is declared by its *outline*: an sfnt with the tables that name the face and map its characters, and no glyphs. The font manager makes ordinary typefaces of these, so names, styles, fallback tables and coverage are answered by the code that answers for whole fonts. `FontCache::FontDataFromFontPlatformData()` reports each typeface text is set in, as opposed to one a search passed over; an outline there makes its file *wanted*. Loading swaps the typeface in place, so order never depends on when a file came.
+- A web font is an `@font-face` rule in a user style sheet every document gets, so Blink's own matching and lazy loading apply, and its URL turns up among the missing resources under `https://fonts.shotium.invalid/`. It is also declared to the font manager, which consults it for characters nothing else has and as the default when no installed font is declared. A declared `unicode-range` holds there even where the file covers more.
+- After any change `FontCache::Invalidate()` and `ResetFallbackFamilies()` drop what Blink concluded. The Windows fallback table otherwise remembers which families are absent.
+
+`verify:wasm` renders every test page both ways, the second time in reverse order.
 
 ## Finding what a document needs
 

@@ -13,7 +13,8 @@ name: wasm
 #
 # The comparison is page for page and exact: every page in shot/testdata/demos,
 # both Bilibili articles, a text sample, the capture options and tiles
-# (scripts/verify/wasm.ts, apps/docs/wasm.md).
+# (scripts/verify/wasm.ts, apps/docs/wasm.md). Both jobs then run the package
+# in the runner's browsers, whose images must be the bytes Node makes.
 
 on:
   workflow_dispatch:
@@ -270,6 +271,12 @@ jobs:
         # names, and system-ui the desktop's menu font, as the engine reads it.
         run: pnpm verify:wasm --native out/Shot/shotium.exe
 
+      - name: in a browser
+        if: ${{ !cancelled() }}
+        run: |
+          pnpm verify:wasm-browser --browser chrome
+          pnpm verify:wasm-browser --browser edge
+
   parity-linux:
     name: "parity: shotium-wasm against linux-amd64"
     needs: [engine, build]
@@ -334,3 +341,9 @@ jobs:
 
       - name: compare
         run: pnpm verify:wasm --native out/Shot/shotium --fonts "$RUNNER_TEMP/fonts"
+
+      - name: in a browser
+        if: ${{ !cancelled() }}
+        run: |
+          pnpm verify:wasm-browser --browser chrome
+          pnpm verify:wasm-browser --browser firefox

@@ -195,6 +195,11 @@ const SimpleFontData* FontCache::GetFontData(
 const SimpleFontData* FontCache::FontDataFromFontPlatformData(
     const FontPlatformData* platform_data,
     bool subpixel_ascent_descent) {
+#if BUILDFLAG(IS_ASMJS)
+  if (typeface_used_ && platform_data && platform_data->Typeface()) {
+    typeface_used_(platform_data->Typeface()->uniqueID());
+  }
+#endif
   return font_data_cache_.Get(platform_data, subpixel_ascent_descent);
 }
 

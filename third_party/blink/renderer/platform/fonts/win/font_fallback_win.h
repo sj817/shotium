@@ -54,6 +54,10 @@ namespace blink {
 PLATFORM_EXPORT bool TypefaceHasFamilyName(const SkTypeface& typeface,
                                            const char* name);
 
+// Forgets which of the tables' families are installed. On a desktop that is
+// asked once; a WebAssembly host can add fonts between documents.
+PLATFORM_EXPORT void ResetFallbackFamilies();
+
 PLATFORM_EXPORT const AtomicString& GetFallbackFamily(
     UChar32 character,
     FontDescription::GenericFamilyType,

@@ -65,7 +65,24 @@ void AddHostResource(const GURL& url,
 }
 
 void ClearHostResources() {
-  Resources().clear();
+  std::erase_if(Resources(), [](const auto& entry) {
+    return !entry.first.starts_with(kHostFontUrlPrefix);
+  });
+}
+
+namespace {
+std::string& UserStyle() {
+  static base::NoDestructor<std::string> style;
+  return *style;
+}
+}  // namespace
+
+void SetHostUserStyle(std::string_view css) {
+  UserStyle() = std::string(css);
+}
+
+const std::string& HostUserStyle() {
+  return UserStyle();
 }
 
 FetchResult LoadHostResource(const GURL& url) {

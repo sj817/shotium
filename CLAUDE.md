@@ -156,7 +156,7 @@ check; they do not require an engine rebuild.
 | TypeScript package | `pnpm -C apps/typescript build`, `pnpm -C apps/typescript check:types`; native/API changes also need the relevant engine checks |
 | Benchmark harness | `pnpm -C apps/benchmark check`; use its README for actual measurements |
 | Engine, native binding, ABI or rendering | Build affected targets, then follow `verify-engine` |
-| WebAssembly engine or `apps/wasm` | `pnpm build:wasm`, then `pnpm verify:wasm` (compares with `out/Shot`'s engine); `wasm.yml` compares with Windows and Linux in CI |
+| WebAssembly engine or `apps/wasm` | `pnpm build:wasm`, then `pnpm verify:wasm` (compares with `out/Shot`'s engine) and `pnpm verify:wasm-browser`; `wasm.yml` compares with Windows and Linux in CI |
 | File or dependency removal | Cut skill, including `pnpm missing-inputs out/Shot` and platform checks |
 | Shared demo card | `pnpm demo:sync`, then `pnpm demo:sync --check` |
 

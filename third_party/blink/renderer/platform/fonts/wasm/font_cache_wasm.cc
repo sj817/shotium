@@ -15,6 +15,9 @@
 
 #include "third_party/blink/renderer/platform/fonts/font_cache.h"
 
+#include <string>
+#include <utility>
+
 #include "skia/ext/font_utils.h"
 #include "third_party/blink/renderer/platform/fonts/font_description.h"
 #include "third_party/blink/renderer/platform/fonts/font_face_creation_params.h"
@@ -71,9 +74,26 @@ const SimpleFontData* FontCache::PlatformFallbackFontForCharacter(
   const FontPlatformData* data = GetFontPlatformData(
       font_description,
       FontFaceCreationParams(AtomicString::FromUtf8(family.c_str())));
-  return data && data->FontContainsCharacter(character)
-             ? FontDataFromFontPlatformData(data)
-             : nullptr;
+  if (data && data->FontContainsCharacter(character)) {
+    return FontDataFromFontPlatformData(data);
+  }
+  // A web font the host declared has no family here, and its files may each
+  // cover part of one: it is this typeface or nothing.
+  if (!typeface->unicharToGlyph(character)) {
+    return nullptr;
+  }
+  const bool synthetic_bold =
+      font_description.Weight() >=
+          FontSelectionValue(typeface->fontStyle().weight() + 200) &&
+      font_description.SyntheticBoldAllowed();
+  const bool synthetic_italic =
+      font_description.Style() > kNormalSlopeValue && !typeface->isItalic() &&
+      font_description.SyntheticItalicAllowed();
+  return FontDataFromFontPlatformData(MakeGarbageCollected<FontPlatformData>(
+      std::move(typeface), std::string(family.c_str(), family.size()),
+      font_description.EffectiveFontSize(), synthetic_bold, synthetic_italic,
+      font_description.TextRendering(), ResolvedFontFeatures(),
+      font_description.Orientation()));
 }
 
 }  // namespace blink

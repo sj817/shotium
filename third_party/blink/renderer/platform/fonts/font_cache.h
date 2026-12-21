@@ -170,6 +170,16 @@ class PLATFORM_EXPORT FontCache final {
   static void SetSystemFontFamily(const AtomicString&);
 #endif
 
+#if BUILDFLAG(IS_ASMJS)
+  // Told each typeface text is about to be drawn or measured with, as opposed
+  // to one a search passed over: how a WebAssembly host learns which of the
+  // fonts it declared a document needs.
+  using TypefaceUsedCallback = void (*)(SkTypefaceID);
+  static void SetTypefaceUsedCallback(TypefaceUsedCallback callback) {
+    typeface_used_ = callback;
+  }
+#endif
+
 #if BUILDFLAG(IS_WIN)
   // TODO(https://crbug.com/808221) System font style configuration is not
   // related to FontCache. Move it somewhere else, e.g. to WebThemeEngine.
@@ -311,6 +321,10 @@ class PLATFORM_EXPORT FontCache final {
   const SimpleFontData* FallbackAsWindowsDoes(const FontDescription&,
                                               UChar32 character,
                                               FontFallbackPriority);
+#endif
+
+#if BUILDFLAG(IS_ASMJS)
+  static inline TypefaceUsedCallback typeface_used_ = nullptr;
 #endif
 
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_ANDROID)
