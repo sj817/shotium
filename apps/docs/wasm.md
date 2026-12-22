@@ -70,7 +70,7 @@ The comparison that holds this is a native and a WebAssembly render of every pag
 
 ## CI
 
-[wasm.yml](../../.github/workflows/wasm.yml) builds the module on Linux and runs that comparison against the Windows and Linux engines at the same fingerprint, which `engine.yml` finds or builds. Windows uses the runner's fonts; Linux gets one directory -- the Microsoft core fonts for the families Chrome's generic ones name, Noto CJK and Noto Color Emoji -- shared by both sides. A cold build took 28 minutes on the runner's four cores. The build directory travels as `build-dir-wasm` and is saved whether or not ninja finished, so a run that stalls leaves the next one its objects. Both parity jobs also run `verify:wasm-browser`, which compares the images a pool makes in Chrome, Edge and Firefox with Node's, byte for byte. On a Linux host `build:wasm` adds `build/args/shot-wasm-linux-host.gn`: the generators are Linux programs there.
+[wasm.yml](../../.github/workflows/wasm.yml) builds the module on Linux and runs that comparison against the Windows and Linux engines at the same fingerprint, which `engine.yml` has found or built: `preview.yml` and `publish.yml` call it after that. A module already built at the fingerprint is reused, and one already compared, with the same `apps/wasm`, is not compared again. `pnpm package:wasm` then assembles `@pixel.js/shotium-wasm` at the main package's version, and `pnpm verify:wasm-package` installs the tarball in an empty project and renders with it. Windows uses the runner's fonts; Linux gets one directory -- the Microsoft core fonts for the families Chrome's generic ones name, Noto CJK and Noto Color Emoji -- shared by both sides. A cold build took 28 minutes on the runner's four cores. The build directory travels as `build-dir-wasm` and is saved whether or not ninja finished, so a run that stalls leaves the next one its objects. Both parity jobs also run `verify:wasm-browser`, which compares the images a pool makes in Chrome, Edge and Firefox with Node's, byte for byte. On a Linux host `build:wasm` adds `build/args/shot-wasm-linux-host.gn`: the generators are Linux programs there.
 
 ## Fonts on demand
 
@@ -108,4 +108,4 @@ The tree is trimmed to the union of the native build graphs. A 32-bit or Emscrip
 
 ## Not done
 
-Threads, a network stack inside the module, the disk cache, and a published package. HEIF stays out: the native engines load the LGPL libheif as a shared library, which a single module cannot do the same way, and Chrome does not show HEIC either. macOS still draws text with CoreText and is not compared.
+Threads, a network stack inside the module, and the disk cache. HEIF stays out: the native engines load the LGPL libheif as a shared library, which a single module cannot do the same way, and Chrome does not show HEIC either. macOS still draws text with CoreText and is not compared.

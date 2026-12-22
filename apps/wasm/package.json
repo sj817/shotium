@@ -1,8 +1,25 @@
 {
-  "name": "shotium-wasm",
+  "name": "@pixel.js/shotium-wasm",
   "version": "0.0.0",
   "private": true,
-  "description": "shotium as WebAssembly: the same engine for a browser Worker, Node, or any host without a native binary.",
+  "description": "shotium as WebAssembly: HTML and CSS to PNG, JPEG or WebP in a browser Worker, Node, or any host without a native binary.",
+  "keywords": [
+    "screenshot",
+    "chromium",
+    "blink",
+    "html-to-image",
+    "png",
+    "render",
+    "wasm",
+    "webassembly"
+  ],
+  "homepage": "https://github.com/sj817/shotium/tree/main/apps/wasm#readme",
+  "bugs": "https://github.com/sj817/shotium/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sj817/shotium.git",
+    "directory": "apps/wasm"
+  },
   "type": "module",
   "main": "./index.mjs",
   "types": "./index.d.ts",
@@ -10,7 +27,9 @@
     ".": {
       "types": "./index.d.ts",
       "default": "./index.mjs"
-    }
+    },
+    "./shotium.wasm": "./dist/shotium.wasm",
+    "./package.json": "./package.json"
   },
   "files": [
     "index.mjs",
@@ -20,5 +39,9 @@
     "index.d.ts",
     "dist/shotium.mjs",
     "dist/shotium.wasm"
-  ]
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "BSD-3-Clause"
 }

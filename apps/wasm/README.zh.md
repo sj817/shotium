@@ -6,18 +6,16 @@
 
 模块只有一个线程，不需要 `SharedArrayBuffer`，页面不必做跨源隔离就能用。它需要 WebAssembly SIMD：Chrome 和 Edge 91、Firefox 89、Safari 16.4、Node 16.4 及以上版本。
 
-这个目录还没有发布。先构建模块，再导入 `index.mjs`。
-
 ```sh
-pnpm build:wasm        # 生成 apps/wasm/dist/shotium.mjs 和 shotium.wasm
-pnpm verify:wasm       # 在 Node 下检查，并与 out/Shot 的原生引擎对比
-pnpm verify:wasm-browser   # 在本机已安装的浏览器里检查
+npm install @pixel.js/shotium-wasm
 ```
+
+所有平台共用这一个包。`@pixel.js/shotium-wasm/shotium.wasm` 是模块文件本身，供打包工具或需要预先编译的宿主使用：把它传给 `wasm`。
 
 ## 用法
 
 ```js
-import {createShotium} from './apps/wasm/index.mjs';
+import {createShotium} from '@pixel.js/shotium-wasm';
 
 const shotium = await createShotium({fonts: [{family: 'Inter', src: '/fonts/Inter.woff2'}]});
 
@@ -52,7 +50,7 @@ await pool.close();
 **字体。** 只需说明有哪些字体，`render()` 会自己加载文档用到的那些。
 
 ```js
-import {createShotium, fontsFromCSS, localFonts, systemFonts} from './apps/wasm/index.mjs';
+import {createShotium, fontsFromCSS, localFonts, systemFonts} from '@pixel.js/shotium-wasm';
 
 await createShotium({fonts: await systemFonts()});               // Node：本机已安装的字体
 await createShotium({fonts: await localFonts()});                // Chromium，需用户点击：同上
@@ -121,3 +119,13 @@ node apps/wasm/demo/serve.mjs      # http://localhost:8787/demo/
 单线程，在一台 x64 台式机上用 Node 24 测：引擎启动约 120 ms；800×600 的卡片热渲染 16 ms；`shot/testdata` 里的两篇 bilibili 长文（1440 宽，高 41,490 和 46,384 像素，各有 50 到 64 张照片）热渲染分别 0.74 秒和 2.75 秒，第一次渲染连取资源一共 1.2 秒和 3.1 秒。长页面的大部分时间花在缩放照片、压缩 PNG 和解码 JPEG 上；原生引擎会把这些分给多个线程。
 
 移植的做法，以及它对引擎做了哪些改动，见 [apps/docs/wasm.md](../docs/wasm.md)。
+
+## 自行构建
+
+在仓库检出目录里运行：
+
+```sh
+pnpm build:wasm            # 生成 apps/wasm/dist/shotium.mjs 和 shotium.wasm
+pnpm verify:wasm           # 在 Node 下检查，并与 out/Shot 的原生引擎对比
+pnpm verify:wasm-browser   # 在本机已安装的浏览器里检查
+```

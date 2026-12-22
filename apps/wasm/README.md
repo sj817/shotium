@@ -6,18 +6,16 @@ The shotium engine compiled to WebAssembly: Blink lays a document out and Skia d
 
 The module has one thread and needs no `SharedArrayBuffer`, so a page does not have to be cross-origin isolated to use it. It needs WebAssembly SIMD: Chrome and Edge 91, Firefox 89, Safari 16.4, Node 16.4 or later.
 
-This directory is not published yet. Build the module, then import `index.mjs`.
-
 ```sh
-pnpm build:wasm        # writes apps/wasm/dist/shotium.mjs and shotium.wasm
-pnpm verify:wasm       # checks it under Node, against out/Shot's engine
-pnpm verify:wasm-browser   # checks it in the browsers installed here
+npm install @pixel.js/shotium-wasm
 ```
+
+One package for every platform. `@pixel.js/shotium-wasm/shotium.wasm` is the module itself, for a bundler or a host that wants it compiled ahead: pass it as `wasm`.
 
 ## Use
 
 ```js
-import {createShotium} from './apps/wasm/index.mjs';
+import {createShotium} from '@pixel.js/shotium-wasm';
 
 const shotium = await createShotium({fonts: [{family: 'Inter', src: '/fonts/Inter.woff2'}]});
 
@@ -52,7 +50,7 @@ In a browser, `fetch` reaches other origins only with their consent (CORS). Give
 **Fonts.** Say what fonts there are, and `render()` loads the ones a document uses.
 
 ```js
-import {createShotium, fontsFromCSS, localFonts, systemFonts} from './apps/wasm/index.mjs';
+import {createShotium, fontsFromCSS, localFonts, systemFonts} from '@pixel.js/shotium-wasm';
 
 await createShotium({fonts: await systemFonts()});               // Node: what is installed
 await createShotium({fonts: await localFonts()});                // Chromium, after a click: the same
@@ -121,3 +119,13 @@ The module is 25.6 MiB, 10.2 MiB with gzip and 7.8 MiB with Brotli.
 On one thread, measured in Node 24 on a desktop x64: the engine starts in about 120 ms; a warm 800x600 card takes 16 ms; the Bilibili articles in `shot/testdata` (1440 wide, 41,490 and 46,384 pixels tall, 50-64 photographs) take 0.74 s and 2.75 s warm, 1.2 s and 3.1 s on first sight, fetching included. Most of a long page's time is resampling its photographs, compressing the PNG and decoding JPEGs; a native engine spreads those over threads.
 
 How the port works, and what it changes in the engine, is in [apps/docs/wasm.md](../docs/wasm.md).
+
+## Building it
+
+From a checkout of the repository:
+
+```sh
+pnpm build:wasm            # writes apps/wasm/dist/shotium.mjs and shotium.wasm
+pnpm verify:wasm           # checks it under Node, against out/Shot's engine
+pnpm verify:wasm-browser   # checks it in the browsers installed here
+```

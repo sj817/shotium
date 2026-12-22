@@ -2,19 +2,29 @@ name: wasm
 
 # Builds the WebAssembly engine and holds it to the native engines' pixels.
 #
+#   resolve         what exists at this tree's fingerprint: the module
+#                   (wasm-<fingerprint>), and evidence that it was compared
+#                   (wasm-evidence-<fingerprint>-<tree of apps/wasm>)
 #   build           pnpm build:wasm on Linux, from the build directory the
-#                   last run saved; uploads wasm-<fingerprint>
-#   engine          engine.yml for windows-amd64 and linux-amd64 at the same
-#                   fingerprint: found, or built
+#                   last run saved; skipped when the module exists
 #   parity-windows  pnpm verify:wasm against the Windows engine, the module
 #                   given the runner's Windows fonts
 #   parity-linux    pnpm verify:wasm against the Linux engine, both given
 #                   one directory of fonts and nothing else
+#   gate            one status for the callers; uploads the evidence
 #
 # The comparison is page for page and exact: every page in shot/testdata/demos,
 # both Bilibili articles, a text sample, the capture options and tiles
 # (scripts/verify/wasm.ts, apps/docs/wasm.md). Both jobs then run the package
-# in the runner's browsers, whose images must be the bytes Node makes.
+# in the runner's browsers, whose images must be the bytes Node makes. They
+# are skipped when the evidence exists: apps/wasm is not in the fingerprint,
+# so its tree is in the evidence's name.
+#
+# preview.yml and publish.yml call this after engine.yml, whose Windows and
+# Linux engines it downloads. It does not call engine.yml itself: under those
+# callers that would be a fifth level of reusable workflows, and engine.yml
+# already stands at GitHub's four. A dispatch by hand therefore needs the two
+# engines to exist at the fingerprint.
 
 on:
   workflow_dispatch:
@@ -22,7 +32,7 @@ on:
     outputs:
       fingerprint:
         description: the engine fingerprint the module and the engines it was compared with share
-        value: ${{ jobs.build.outputs.fingerprint }}
+        value: ${{ jobs.resolve.outputs.fingerprint }}
 
 concurrency:
   group: wasm-${{ github.workflow }}-${{ github.ref }}
@@ -36,21 +46,61 @@ env:
   EMSDK_VERSION: 7.0.5
 
 jobs:
-  engine:
-    uses: ./.github/workflows/engine.yml
-    with:
-      targets: windows-amd64,linux-amd64
+  resolve:
+    name: "resolve: shotium-wasm"
+    runs-on: ubuntu-latest
+    outputs:
+      fingerprint: ${{ steps.fingerprint.outputs.fingerprint }}
+      evidence: ${{ steps.exists.outputs.evidence }}
+      built: ${{ steps.exists.outputs.built }}
+      verified: ${{ steps.exists.outputs.verified }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: |
+            package.json
+            scripts
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 9.15.9
+      - run: pnpm -C scripts install --frozen-lockfile
+      - id: fingerprint
+        run: pnpm ci:fingerprint --output
+      - id: exists
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FINGERPRINT: ${{ steps.fingerprint.outputs.fingerprint }}
+        # Evidence counts only beside the module it is about: a module that
+        # expired is built again, and then compared again.
+        run: |
+          evidence="wasm-evidence-$FINGERPRINT-$(git rev-parse HEAD:apps/wasm | cut -c1-12)"
+          built=false
+          verified=false
+          if pnpm ci:engine-artifacts find --name "wasm-$FINGERPRINT"; then
+            built=true
+            if pnpm ci:engine-artifacts find --name "$evidence"; then verified=true; fi
+          fi
+          echo "built=$built verified=$verified"
+          {
+            echo "evidence=$evidence"
+            echo "built=$built"
+            echo "verified=$verified"
+          } >> "$GITHUB_OUTPUT"
 
   build:
     name: "build: shotium-wasm"
+    needs: resolve
+    if: needs.resolve.outputs.built != 'true'
     runs-on: ubuntu-24.04
     # A cold build took 28 minutes on four cores. The limits are for a runner
     # that stalls: ninja is stopped well inside GitHub's six hours and the
     # build directory is saved whatever happened, so the next run carries on
     # from it.
     timeout-minutes: 350
-    outputs:
-      fingerprint: ${{ steps.fingerprint.outputs.fingerprint }}
     steps:
       - name: free up disk
         run: |
@@ -80,11 +130,6 @@ jobs:
       - name: repository scripts
         working-directory: src/scripts
         run: pnpm install --frozen-lockfile
-
-      - name: fingerprint
-        id: fingerprint
-        working-directory: src
-        run: pnpm ci:fingerprint --output
 
       - name: depot_tools
         # As .github/actions/linux-source: a pinned depot_tools fetches its
@@ -226,7 +271,7 @@ jobs:
       - name: upload the module
         uses: actions/upload-artifact@v7
         with:
-          name: wasm-${{ steps.fingerprint.outputs.fingerprint }}
+          name: wasm-${{ needs.resolve.outputs.fingerprint }}
           path: |
             src/apps/wasm/dist/shotium.mjs
             src/apps/wasm/dist/shotium.wasm
@@ -236,7 +281,9 @@ jobs:
 
   parity-windows:
     name: "parity: shotium-wasm against windows-amd64"
-    needs: [engine, build]
+    needs: [resolve, build]
+    # build is skipped when the module exists, which would skip this too.
+    if: ${{ !cancelled() && needs.resolve.outputs.verified == 'false' && (needs.build.result == 'success' || needs.build.result == 'skipped') }}
     runs-on: windows-2025
     timeout-minutes: 60
     steps:
@@ -250,17 +297,16 @@ jobs:
       - run: pnpm -C scripts install --frozen-lockfile
 
       - name: the module
-        uses: actions/download-artifact@v8
-        with:
-          name: wasm-${{ needs.build.outputs.fingerprint }}
-          path: apps/wasm/dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: pnpm ci:engine-artifacts download --name "wasm-${{ needs.resolve.outputs.fingerprint }}" --dir apps/wasm/dist
 
       - name: the Windows engine at this fingerprint
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          pnpm ci:engine-artifacts download --name "engine-windows-amd64-${{ needs.build.outputs.fingerprint }}" --dir dist/engine
+          pnpm ci:engine-artifacts download --name "engine-windows-amd64-${{ needs.resolve.outputs.fingerprint }}" --dir dist/engine
           7z x dist/engine/shotium-cli-windows-amd64.7z -odist/extract
           mkdir -p out/Shot
           cp -r dist/extract/shotium-cli-windows-amd64/* out/Shot/
@@ -279,7 +325,9 @@ jobs:
 
   parity-linux:
     name: "parity: shotium-wasm against linux-amd64"
-    needs: [engine, build]
+    needs: [resolve, build]
+    # build is skipped when the module exists, which would skip this too.
+    if: ${{ !cancelled() && needs.resolve.outputs.verified == 'false' && (needs.build.result == 'success' || needs.build.result == 'skipped') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -293,16 +341,15 @@ jobs:
       - run: pnpm -C scripts install --frozen-lockfile
 
       - name: the module
-        uses: actions/download-artifact@v8
-        with:
-          name: wasm-${{ needs.build.outputs.fingerprint }}
-          path: apps/wasm/dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: pnpm ci:engine-artifacts download --name "wasm-${{ needs.resolve.outputs.fingerprint }}" --dir apps/wasm/dist
 
       - name: the Linux engine at this fingerprint
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          pnpm ci:engine-artifacts download --name "engine-linux-amd64-${{ needs.build.outputs.fingerprint }}" --dir dist/engine
+          pnpm ci:engine-artifacts download --name "engine-linux-amd64-${{ needs.resolve.outputs.fingerprint }}" --dir dist/engine
           command -v 7z >/dev/null || { sudo apt-get update && sudo apt-get install -y p7zip-full; }
           7z x dist/engine/shotium-cli-linux-amd64.7z -odist/extract
           mkdir -p out/Shot
@@ -347,3 +394,35 @@ jobs:
         run: |
           pnpm verify:wasm-browser --browser chrome
           pnpm verify:wasm-browser --browser firefox
+
+  gate:
+    name: "wasm: ${{ needs.resolve.outputs.fingerprint }}"
+    needs: [resolve, build, parity-windows, parity-linux]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: everything that ran succeeded
+        env:
+          VERIFIED: ${{ needs.resolve.outputs.verified }}
+          RESULTS: resolve=${{ needs.resolve.result }} build=${{ needs.build.result }} windows=${{ needs.parity-windows.result }} linux=${{ needs.parity-linux.result }}
+        # A skipped build is a module that existed. Skipped comparisons are
+        # fine only when there is evidence they were made.
+        run: |
+          echo "verified before this run: $VERIFIED; $RESULTS"
+          for r in $RESULTS; do
+            case "$r" in
+              *=success|build=skipped) ;;
+              windows=skipped|linux=skipped) [ "$VERIFIED" = true ] || exit 1 ;;
+              *) exit 1 ;;
+            esac
+          done
+          echo "{\"run_id\": $GITHUB_RUN_ID, \"sha\": \"$GITHUB_SHA\"}" > evidence.json
+
+      - uses: actions/upload-artifact@v7
+        if: needs.resolve.outputs.verified != 'true'
+        with:
+          name: ${{ needs.resolve.outputs.evidence }}
+          path: evidence.json
+          if-no-files-found: error
+          retention-days: 90
+          overwrite: true

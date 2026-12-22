@@ -1,4 +1,4 @@
-# Publishes the ten packages to npm, then announces them as a release.
+# Publishes the eleven packages to npm, then announces them as a release.
 #
 # The tag is the trigger, not the product. Pushing `vX.Y.Z` starts this; there
 # is no button to press afterwards and no draft to remember to publish. That
@@ -58,6 +58,11 @@
 # The six old platform packages, @shotkit/shotium-<os>-<arch>, stay at 0.7.2;
 # nothing depends on them any more.
 #
+# @pixel.js/shotium-wasm goes after all of these. It has one build for every
+# platform, depends on nothing here and nothing here depends on it, so if its
+# publish is refused the native packages are already complete and a rerun
+# sends the one that is missing.
+#
 # There is no npm token. This workflow authenticates by trusted publishing:
 # GitHub mints a short-lived OIDC token for the job, npm checks that its
 # claims -- this repository, this workflow file -- match what the package has
@@ -74,7 +79,7 @@
 #     tell an unauthenticated caller from an unauthorised one. Changing the
 #     trigger, as this commit does, is safe for the same reason: the claim is
 #     about the file, not about how it started.
-#   - Each of the ten packages carries its own trusted publisher, set on
+#   - Each of the eleven packages carries its own trusted publisher, set on
 #     npmjs.com under the package's settings, and npm has no way to configure
 #     one for a package that does not exist yet. Hence the 0.0.1 placeholders:
 #     publish once by hand, attach the publisher, and every version after that
@@ -92,7 +97,7 @@
 # nine where the attestation is worth something.
 #
 # Publishing is idempotent per package version. Trusted publishing mints
-# credentials per `npm publish`, and one of the ten exchanges failed with
+# credentials per `npm publish`, and one of the then ten exchanges failed with
 # ENEEDAUTH on v0.10.0 after seven packages were already out. npm never
 # accepts a version twice, so a rerun that tried to publish everything
 # again would stop at the first package and never reach the missing ones.
@@ -159,9 +164,18 @@ jobs:
     with:
       fingerprint: ${{ needs.engine.outputs.fingerprint }}
 
+  # The WebAssembly module at the same fingerprint, compared with the engines
+  # above: found, or built here.
+  wasm:
+    needs: engine
+    uses: ./.github/workflows/wasm.yml
+    permissions:
+      contents: read
+      actions: write
+
   publish:
     name: "publish: shotium-v${{ needs.meta.outputs.version }}"
-    needs: [meta, engine, contract]
+    needs: [meta, engine, contract, wasm]
     runs-on: ubuntu-latest
     permissions:
       # The OIDC token. Without it npm has nothing to check and falls back to
@@ -246,6 +260,17 @@ jobs:
           fi
           echo "publishing $VERSION"
 
+      - name: npm knows the WebAssembly package
+        # A trusted publisher can only be set on a package that exists, so a
+        # name npm has never seen is a publish that will be refused. Found
+        # out here, before anything is irreversible.
+        run: |
+          code=$(curl -s -o /dev/null -w '%{http_code}' https://registry.npmjs.org/@pixel.js/shotium-wasm)
+          if [ "$code" != 200 ]; then
+            message="@pixel.js/shotium-wasm answers $code on npm: publish a placeholder by hand and set its trusted publisher to publish.yml"
+            if [ "$DRY_RUN" = true ]; then echo "::warning::$message"; else echo "::error::$message"; exit 1; fi
+          fi
+
       - name: build the main package
         working-directory: apps/typescript
         # The package is TypeScript and dist/ is not committed, so until this
@@ -319,11 +344,15 @@ jobs:
             ( cd "dist/npm-stage/$stage" && npm pack --pack-destination ../../npm )
           done
 
+          pnpm ci:engine-artifacts download --name "wasm-$FINGERPRINT" --dir apps/wasm/dist
+          pnpm package:wasm --dest dist/npm-stage
+          ( cd dist/npm-stage/shotium-wasm && npm pack --pack-destination ../../npm )
+
           # The filenames, too, and not just the packages: the version in
           # the tarball is the one being released, by construction, but the
           # publish step below names the files, so they had better exist.
           for plat in win32-x64 win32-arm64 darwin-x64 darwin-arm64 \
-                      linux-x64 linux-arm64 linux-x64-musl linux-arm64-musl; do
+                      linux-x64 linux-arm64 linux-x64-musl linux-arm64-musl wasm; do
             f="dist/npm/pixel.js-shotium-$plat-$VERSION.tgz"
             if [ ! -f "$f" ]; then
               echo "$f is missing -- the staging holds:"
@@ -334,12 +363,15 @@ jobs:
 
           ls -l dist/npm dist/engine/* dist/node/*
 
+      - name: the WebAssembly tarball installs and renders
+        run: pnpm verify:wasm-package "dist/npm/pixel.js-shotium-wasm-$VERSION.tgz"
+
       - name: every tarball names this repository
         env:
           REPO: ${{ github.repository }}
         # Provenance compares package.json's repository against this one and
-        # rejects a mismatch, after uploading. Eight tarballs published and the
-        # ninth refused is the worst outcome available here, so the check
+        # rejects a mismatch, after uploading. Some tarballs published and the
+        # next refused is the worst outcome available here, so the check
         # happens before anything is sent -- and on the tarballs themselves,
         # not on the tree, because the tree is not what gets published. The
         # shim is a directory, checked the same way.
@@ -367,7 +399,7 @@ jobs:
                  "repository field, and provenance will refuse them"
             exit 1
           fi
-          echo "all eight tarballs and the shim name $REPO"
+          echo "every tarball and the shim name $REPO"
 
       - name: package language examples
         run: |
@@ -485,6 +517,24 @@ jobs:
           }
           wait_for @shotkit/shotium
 
+      - name: publish the WebAssembly package
+        run: |
+          flags=(--access public)
+          if [ "$PRERELEASE" = "true" ]; then
+            flags+=(--tag next)
+          fi
+          if [ "$DRY_RUN" = "true" ]; then
+            flags+=(--dry-run)
+            echo "=== dry run: nothing below becomes public ==="
+          fi
+          echo "--- @pixel.js/shotium-wasm"
+          if [ "$DRY_RUN" != "true" ] &&
+             [ "$(curl -s -o /dev/null -w '%{http_code}' "https://registry.npmjs.org/@pixel.js/shotium-wasm/$VERSION")" = "200" ]; then
+            echo "@pixel.js/shotium-wasm@$VERSION is already on the registry; skipping"
+          else
+            npm publish "dist/npm/pixel.js-shotium-wasm-$VERSION.tgz" "${flags[@]}"
+          fi
+
       - name: release
         if: ${{ env.RELEASE == 'true' && env.DRY_RUN != 'true' }}
         env:
@@ -510,6 +560,8 @@ jobs:
             echo '```'
             echo
             echo "Also published as \`@shotkit/shotium@$VERSION\`, the previous name: a compatibility alias that depends on this package. Existing installs keep updating without changes. / 同时以旧包名 \`@shotkit/shotium@$VERSION\` 发布为兼容别名包，依赖本包；已有项目无需改动。"
+            echo
+            echo "WebAssembly, for browsers and hosts without a native binary / WebAssembly 版，用于浏览器和无法加载原生二进制的环境: \`pnpm add @pixel.js/shotium-wasm@$VERSION\`"
             echo
             echo "---"
             echo

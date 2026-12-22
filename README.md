@@ -72,6 +72,8 @@ The JavaScript wrapper has no JavaScript runtime dependencies. Eight native pack
 
 Linux public HTTPS uses the Chrome Root Store compiled into the engine. Linux builds do not read NSS, the host certificate database or enterprise CA settings; private-PKI endpoints therefore require a publicly trusted certificate chain.
 
+In a browser, or on a host that cannot load a native binary, use the WebAssembly build, one package for every platform: [`@pixel.js/shotium-wasm`](apps/wasm/README.md).
+
 <details>
 <summary><b>Legacy package name <code>@shotkit/shotium</code> (still published during the transition)</b></summary>
 

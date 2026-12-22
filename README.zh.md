@@ -72,6 +72,8 @@ JavaScript 封装层没有 JavaScript 运行时依赖。8 个原生包覆盖 Win
 
 Linux 公网 HTTPS 使用编译进引擎的 Chrome Root Store。Linux 构建不会读取 NSS、宿主证书库或企业 CA 设置；私有 PKI 地址需要使用受公共根信任的证书链。
 
+在浏览器里，或者加载不了原生二进制的环境里，请用 WebAssembly 版，所有平台共用一个包：[`@pixel.js/shotium-wasm`](apps/wasm/README.zh.md)。
+
 <details>
 <summary><b>旧包名 <code>@shotkit/shotium</code>（过渡期继续发布）</b></summary>
 
