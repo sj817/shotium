@@ -19,7 +19,17 @@
 // build while the cost of a wrong "ignored" is a release built from stale
 // bytes.
 //
-//   pnpm ci:fingerprint                 # prints the id
+// There are three of these, because the native engines and the WebAssembly
+// module are built from one tree but not from all of it, and a change to one
+// side alone must not rebuild the other:
+//
+//   engine       the eight native builds, and what engine.yml checks them with
+//   wasm         the module pnpm build:wasm makes
+//   wasm-checks  the package around it and the scripts that compare it, which
+//                decide whether wasm.yml's comparison has to be made again
+//
+//   pnpm ci:fingerprint                 # prints the engine id
+//   pnpm ci:fingerprint --scope wasm    # another one's
 //   pnpm ci:fingerprint --explain       # what was counted and what was not
 //   pnpm ci:fingerprint --output        # also appends fingerprint=<id> to $GITHUB_OUTPUT
 //   pnpm ci:fingerprint --paths-ignore  # the paths-ignore block engine.yml carries
@@ -46,10 +56,27 @@ export const ALLOW: readonly RegExp[] = [
   /^apps\/(go|python|rust|csharp|java)\/(?!.*\.md$)/, // verify:ffi compiles these against the C ABI
 ];
 
+// What only the WebAssembly build reads: sources GN lists under is_wasm, its
+// toolchain and arguments, and its scripts. A file goes here only if no
+// native target compiles or includes it; code both builds share is an input
+// of both, whatever its #if says.
+export const WASM_ONLY: readonly RegExp[] = [
+  /^base\/(system\/|threading\/)?[^/]*_wasm\.cc$/,
+  /^build\/args\/shot-wasm[^/]*\.gn$/,
+  /^build\/toolchain\/wasm\//,
+  /^shot\/shot_wasm[^/]*$/,
+  /^third_party\/blink\/renderer\/platform\/fonts\/wasm\//,
+  /^third_party\/blink\/renderer\/platform\/heap\/wasm_heap_platform\.[^/]*$/,
+  /^third_party\/cppgc\/wasm\//,
+  /^scripts\/(build|package|verify)\/wasm[^/]*\.ts$/,
+];
+
 // Everything the build never reads. Documentation, the TypeScript package,
 // benchmarks, demos, the workflows that consume the engine rather than
 // produce it, and the scripts that only run outside the engine jobs.
 export const DENY: readonly RegExp[] = [
+  ...WASM_ONLY,
+  /^package\.json$/,   // command aliases; the scripts they name are inputs themselves
   /^apps\//,
   /^(README(\.zh)?\.md|CLAUDE\.md|AGENTS\.md|AUTHORS|\.clang-format|\.rustfmt\.toml|\.gitignore)$/,
   /^\.(claude|agents)\//,
@@ -82,6 +109,12 @@ export const PATHS_IGNORE: readonly string[] = [
   'scripts/ci/fingerprint.ts', 'scripts/ci/engine-artifacts.ts', 'scripts/ci/dispatch-engines.ts',
   'scripts/ci/publish-preview.ts',
   'scripts/lib/perf-gate.ts', 'scripts/lib/docs-workspace.ts',
+  'package.json',
+  'base/*_wasm.cc', 'base/system/*_wasm.cc', 'base/threading/*_wasm.cc',
+  'build/args/shot-wasm*.gn', 'build/toolchain/wasm/**', 'shot/shot_wasm*',
+  'third_party/blink/renderer/platform/fonts/wasm/**', 'third_party/blink/renderer/platform/heap/wasm_heap_platform.*',
+  'third_party/cppgc/wasm/**',
+  'scripts/build/wasm*.ts', 'scripts/package/wasm*.ts', 'scripts/verify/wasm*.ts',
   'scripts/**/*.test.ts',
 ];
 
@@ -89,6 +122,28 @@ export function isEngineInput(file: string): boolean {
   if (ALLOW.some((rule) => rule.test(file))) return true;
   return !DENY.some((rule) => rule.test(file));
 }
+
+/**
+ * The module's inputs: the shared sources and WASM_ONLY, without the native
+ * delivery around them -- the addon, the C ABI and its language examples, the
+ * engine workflows, the other platforms' arguments -- and without what runs
+ * after the build, which is isWasmCheck's or the engines' own.
+ */
+export function isWasmInput(file: string): boolean {
+  if (file.startsWith('scripts/')) {
+    return /^scripts\/(build\/(wasm|icu-repack)\.ts|lib\/(repo|ninja-log)\.ts|package\.json|pnpm-lock\.yaml)$/.test(file);
+  }
+  if (/^(apps|\.github|shot\/testdata)\//.test(file)) return false;
+  if (/^build\/args\/shot-(linux|mac)\.gn$/.test(file)) return false;
+  return WASM_ONLY.some((rule) => rule.test(file)) || isEngineInput(file);
+}
+
+export function isWasmCheck(file: string): boolean {
+  return /^apps\/wasm\//.test(file) || /^scripts\/verify\/wasm[^/]*\.ts$/.test(file);
+}
+
+export const SCOPES = {'engine': isEngineInput, 'wasm': isWasmInput, 'wasm-checks': isWasmCheck} as const;
+export type Scope = keyof typeof SCOPES;
 
 /** GitHub's path-filter dialect: `*` stays inside a segment, `**` does not. */
 export function globToRegExp(glob: string): RegExp {
@@ -120,12 +175,12 @@ export interface Fingerprint {
   ignored: string[];
 }
 
-export function fingerprint(entries: Entry[]): Fingerprint {
+export function fingerprint(entries: Entry[], scope: Scope = 'engine'): Fingerprint {
   const hash = createHash('sha256').update(`schema=${SCHEMA}\n`);
   const ignored: string[] = [];
   let inputs = 0;
   for (const entry of entries) {
-    if (!isEngineInput(entry.path)) {
+    if (!SCOPES[scope](entry.path)) {
       ignored.push(entry.path);
       continue;
     }
@@ -135,26 +190,28 @@ export function fingerprint(entries: Entry[]): Fingerprint {
   return {id: hash.digest('hex').slice(0, 16), inputs, ignored};
 }
 
-export async function fingerprintOf(ref = 'HEAD'): Promise<Fingerprint> {
+export async function fingerprintOf(ref = 'HEAD', scope: Scope = 'engine'): Promise<Fingerprint> {
   const {stdout} = await execa('git', ['--no-optional-locks', 'ls-tree', '-r', '-z', '--full-tree', ref],
     {cwd: resolve(), stripFinalNewline: false});
-  return fingerprint(parseLsTree(stdout));
+  return fingerprint(parseLsTree(stdout), scope);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === import.meta.filename) {
   const cli = cac('pnpm ci:fingerprint');
   cli.command('', 'hash the tracked files the engine builds read')
     .option('--ref <rev>', 'tree to hash', {default: 'HEAD'})
+    .option('--scope <name>', Object.keys(SCOPES).join(', '), {default: 'engine'})
     .option('--output', 'append fingerprint=<id> to $GITHUB_OUTPUT')
     .option('--explain', 'list what the hash left out')
     .option('--paths-ignore', 'print the paths-ignore entries for engine.yml and exit')
-    .action(async (options: {ref: string; output?: boolean; explain?: boolean; pathsIgnore?: boolean}) => {
+    .action(async (options: {ref: string; scope: string; output?: boolean; explain?: boolean; pathsIgnore?: boolean}) => {
       try {
         if (options.pathsIgnore) {
           for (const glob of PATHS_IGNORE) console.log(`      - '${glob}'`);
           return;
         }
-        const result = await fingerprintOf(options.ref);
+        if (!Object.hasOwn(SCOPES, options.scope)) throw new Error(`--scope takes ${Object.keys(SCOPES).join(', ')}`);
+        const result = await fingerprintOf(options.ref, options.scope as Scope);
         if (options.explain) {
           console.log(`${result.inputs} inputs, ${result.ignored.length} ignored, schema ${SCHEMA}`);
           const groups = new Map<string, number>();

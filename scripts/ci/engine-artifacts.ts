@@ -451,13 +451,20 @@ cli.command('build-index', 'fold the build directory ninja logs into a source-pa
 // shares a run with the blob.
 cli.command('refresh-plan', 'list the artifacts a refresh run should download and re-upload')
   .option('--fingerprint <id>', 'the engine fingerprint of the default branch')
+  .option('--as <id>', 'only the engines and evidence, to be uploaded under this fingerprint instead')
   .option('--output', 'write plan=<json> to $GITHUB_OUTPUT')
-  .action(async (options: {fingerprint?: string; output?: boolean}) => {
+  .action(async (options: {fingerprint?: string; as?: string; output?: boolean}) => {
     const {api, currentRunId} = environment();
     const fingerprint = options.fingerprint ?? fail('--fingerprint is required');
-    const plan: Array<{name: string; run_id: number}> = [];
+    const plan: Array<{name: string; run_id: number; as?: string; engine?: boolean}> = [];
     for (const platform of selectPlatforms('all')) {
       const set = await findEngineSet(api, fingerprint, platform.label, currentRunId);
+      if (options.as) {
+        if (!set) fail(`no engine at ${fingerprint} for ${platform.label}; nothing is carried unless all eight are`);
+        const to = names(platform.label, options.as);
+        plan.push({name: set.engine.name, run_id: set.runId, as: to.engine, engine: true}, {name: set.evidence.name, run_id: set.runId, as: to.evidence});
+        continue;
+      }
       if (set) plan.push({name: set.engine.name, run_id: set.runId}, {name: set.evidence.name, run_id: set.runId});
       else console.log(pc.yellow(`${platform.label}: no engine at ${fingerprint}; nothing to refresh`));
       const dir = await findBuildDir(api, platform.label, fingerprint, currentRunId);

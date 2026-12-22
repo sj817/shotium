@@ -6,6 +6,13 @@
 # release; an expired build directory costs a cold one. Both heal on their
 # own, so this is a convenience rather than a guard. GitHub stops schedules
 # after 60 days without repository activity; a dispatch does the same.
+#
+# Dispatched with `carry`, it does something else: it uploads the engines of
+# that older fingerprint again under this tree's. That is for a change to the
+# fingerprint's own rules (scripts/ci/fingerprint.ts), after which the same
+# sources have another id and all eight engines would be built again. Every
+# engine is held to that: the commit in its provenance, hashed with this
+# tree's rules, must give this tree's fingerprint, or it is not uploaded.
 name: refresh
 run-name: "refresh: ${{ github.event_name }}"
 
@@ -13,6 +20,10 @@ on:
   schedule:
     - cron: '23 4 1 * *'
   workflow_dispatch:
+    inputs:
+      carry:
+        description: 'an older engine fingerprint of the same sources, to carry over to this tree''s; empty for an ordinary refresh'
+        default: ''
 
 permissions:
   contents: read
@@ -25,6 +36,7 @@ jobs:
     outputs:
       plan: ${{ steps.plan.outputs.plan }}
       count: ${{ steps.plan.outputs.count }}
+      fingerprint: ${{ steps.plan.outputs.fingerprint }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -42,9 +54,15 @@ jobs:
       - id: plan
         env:
           GH_TOKEN: ${{ github.token }}
+          CARRY: ${{ inputs.carry }}
         run: |
           fp=$(pnpm --silent ci:fingerprint)
-          pnpm ci:engine-artifacts refresh-plan --fingerprint "$fp" --output
+          echo "fingerprint=$fp" >> "$GITHUB_OUTPUT"
+          if [ -n "$CARRY" ]; then
+            pnpm ci:engine-artifacts refresh-plan --fingerprint "$CARRY" --as "$fp" --output
+          else
+            pnpm ci:engine-artifacts refresh-plan --fingerprint "$fp" --output
+          fi
           echo "count=$(node -e 'const fs=require("fs"); const out=fs.readFileSync(process.env.GITHUB_OUTPUT,"utf8"); const m=/^plan=(.*)$/m.exec(out); console.log(m ? JSON.parse(m[1]).length : 0)')" >> "$GITHUB_OUTPUT"
 
   refresh:
@@ -59,13 +77,39 @@ jobs:
         item: ${{ fromJSON(needs.plan.outputs.plan) }}
     name: "refresh: ${{ matrix.item.name }}"
     steps:
+      - uses: actions/checkout@v7
+        if: ${{ matrix.item.engine }}
+        with:
+          sparse-checkout: |
+            package.json
+            scripts
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@v6
+        if: ${{ matrix.item.engine }}
+        with:
+          node-version: 22
+      - uses: pnpm/action-setup@v6
+        if: ${{ matrix.item.engine }}
+        with:
+          version: 9.15.9
       - name: download
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh run download "${{ matrix.item.run_id }}" -R "$GITHUB_REPOSITORY" -n "${{ matrix.item.name }}" -D artifact
+      - name: built from the sources this fingerprint names
+        if: ${{ matrix.item.engine }}
+        env:
+          WANTED: ${{ needs.plan.outputs.fingerprint }}
+        run: |
+          pnpm -C scripts install --frozen-lockfile
+          sha=$(jq -r .source_sha artifact/provenance.json)
+          git fetch --quiet --depth 1 --filter=blob:none origin "$sha"
+          found=$(pnpm --silent ci:fingerprint --ref "$sha")
+          echo "$sha hashes to $found; this tree is $WANTED"
+          [ "$found" = "$WANTED" ]
       - uses: actions/upload-artifact@v7
         with:
-          name: ${{ matrix.item.name }}
+          name: ${{ matrix.item.as || matrix.item.name }}
           path: artifact/
           compression-level: 0
           retention-days: 90

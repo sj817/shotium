@@ -402,11 +402,13 @@ build loop. Read the affected workflow and source action for CI changes.
   each platform's engine comes from.
 - [wasm.yml](../../.github/workflows/wasm.yml) builds the WebAssembly
   engine with its own `build-dir-wasm` and compares it page by page with
-  the Windows and Linux engines at the same fingerprint (apps/docs/wasm.md).
+  the Windows and Linux engines of the same tree (apps/docs/wasm.md).
   `preview.yml` and `publish.yml` call it after `engine.yml`; it cannot call
   that itself, which already uses all four levels of reusable workflows.
-  It reuses `wasm-<fp>` and skips the comparison when
-  `wasm-evidence-<fp>-<apps/wasm tree>` exists. The fingerprint excludes it.
+  The module has its own fingerprint (`pnpm ci:fingerprint --scope wasm`):
+  files only it reads (`WASM_ONLY`) build no native engine, and the native
+  delivery builds no module. It reuses `wasm-<fp>` and skips the comparison
+  when evidence names the same module, engines, package and check scripts.
 - `engine-<os>.yml` read every input as `inputs.*`; under `workflow_call`
   `github.event.inputs` is the caller's event and would skip every
   conditional step. The build directory is restored from the artifact
@@ -459,7 +461,9 @@ build loop. Read the affected workflow and source action for CI changes.
   stretch never lets them expire. An expired engine costs one build of
   that platform at the next push or release, so this is a convenience;
   GitHub pauses schedules after 60 days without repository activity, and
-  a dispatch does the same job.
+  a dispatch does the same job. After a change to the fingerprint's rules,
+  dispatch it with `carry=<old fingerprint>` to keep the engines built from
+  the same sources instead of building all eight again.
 - [checks.yml](../../.github/workflows/checks.yml) runs package/harness/tooling
   checks without an engine, including packaging tests and actual example
   compression/extraction, and the fingerprint/artifact tests on every

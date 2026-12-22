@@ -164,7 +164,7 @@ jobs:
     with:
       fingerprint: ${{ needs.engine.outputs.fingerprint }}
 
-  # The WebAssembly module at the same fingerprint, compared with the engines
+  # The WebAssembly module for the same tree, compared with the engines
   # above: found, or built here.
   wasm:
     needs: engine
@@ -188,6 +188,7 @@ jobs:
       actions: write
     env:
       FINGERPRINT: ${{ needs.engine.outputs.fingerprint }}
+      WASM: ${{ needs.wasm.outputs.fingerprint }}
     steps:
       - uses: actions/checkout@v7
 
@@ -344,7 +345,7 @@ jobs:
             ( cd "dist/npm-stage/$stage" && npm pack --pack-destination ../../npm )
           done
 
-          pnpm ci:engine-artifacts download --name "wasm-$FINGERPRINT" --dir apps/wasm/dist
+          pnpm ci:engine-artifacts download --name "wasm-$WASM" --dir apps/wasm/dist
           pnpm package:wasm --dest dist/npm-stage
           ( cd dist/npm-stage/shotium-wasm && npm pack --pack-destination ../../npm )
 

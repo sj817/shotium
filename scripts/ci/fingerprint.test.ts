@@ -12,7 +12,7 @@ import test from 'node:test';
 import {execa} from 'execa';
 
 import {resolve} from '../lib/repo.ts';
-import {type Entry, fingerprint, globToRegExp, isEngineInput, parseLsTree, PATHS_IGNORE} from './fingerprint.ts';
+import {type Entry, fingerprint, globToRegExp, isEngineInput, isWasmCheck, isWasmInput, parseLsTree, PATHS_IGNORE, WASM_ONLY} from './fingerprint.ts';
 
 test('what the build reads is an input; what it never reads is not', () => {
   for (const file of [
@@ -20,7 +20,7 @@ test('what the build reads is an input; what it never reads is not', () => {
     'build/args/shot.gn', 'third_party/blink/renderer/core/dom/document.cc', 'third_party/boringssl/src',
     'apps/typescript/native/binding.cc', 'apps/c-abi/README.md', 'apps/demo-card/card.html', 'apps/go/main.go', 'apps/rust/Cargo.lock',
     'scripts/build/shards.ts', 'scripts/ci/select-shards.ts', 'scripts/ci/stamp-mtimes.ts', 'scripts/package/platform.ts',
-    'scripts/lib/release-artifacts.ts', 'scripts/verify/delivery.ts', 'scripts/package.json', 'scripts/pnpm-lock.yaml', 'package.json',
+    'scripts/lib/release-artifacts.ts', 'scripts/verify/delivery.ts', 'scripts/package.json', 'scripts/pnpm-lock.yaml',
     '.github/actions/linux-source/action.yml', '.github/workflows/engine-linux.yml', '.github/workflows/check-ffi.yml',
   ]) assert.equal(isEngineInput(file), true, `${file} should be an input`);
 
@@ -35,8 +35,49 @@ test('what the build reads is an input; what it never reads is not', () => {
     '.github/workflows/benchmark.yml', '.github/workflows/perf-gate.yml',
     'scripts/docs/hero.ts', 'scripts/perf/ci.ts', 'scripts/tree/trim-tree.ts', 'scripts/lib/perf-gate.ts',
     'scripts/ci/fingerprint.ts', 'scripts/ci/engine-artifacts.ts', 'scripts/ci/dispatch-engines.ts',
-    'scripts/build/shards.test.ts', 'scripts/ci/select-shards.test.ts',
+    'scripts/build/shards.test.ts', 'scripts/ci/select-shards.test.ts', 'package.json',
   ]) assert.equal(isEngineInput(file), false, `${file} should be ignored`);
+});
+
+// One tree, two products: a change to one side alone must not rebuild the
+// other, and a change to what they share must rebuild both.
+test('the native engines and the WebAssembly module each follow their own files', () => {
+  for (const file of [
+    'shot/shot_wasm.cc', 'shot/shot_wasm_fonts.h', 'build/args/shot-wasm.gn', 'build/toolchain/wasm/BUILD.gn', 'scripts/build/wasm.ts',
+    'base/base_paths_wasm.cc', 'base/system/sys_info_wasm.cc', 'base/threading/platform_thread_wasm.cc',
+    'third_party/blink/renderer/platform/fonts/wasm/font_cache_wasm.cc', 'third_party/cppgc/wasm/push_registers_wasm.cc',
+    'third_party/blink/renderer/platform/heap/wasm_heap_platform.cc',
+  ]) assert.deepEqual([isEngineInput(file), isWasmInput(file)], [false, true], `${file} is the module's alone`);
+  for (const file of [
+    'apps/typescript/native/binding.cc', 'apps/c-abi/README.md', 'apps/go/main.go', '.github/workflows/engine-linux.yml',
+    '.github/workflows/check-ffi.yml', 'build/args/shot-linux.gn', 'build/args/shot-mac.gn', 'scripts/build/engine.ts',
+    'scripts/verify/delivery.ts', 'scripts/package/platform.ts', 'shot/testdata/demos/a.html',
+  ]) assert.deepEqual([isEngineInput(file), isWasmInput(file)], [true, false], `${file} is the native engines' alone`);
+  for (const file of [
+    'DEPS', 'BUILD.gn', 'shot/BUILD.gn', 'shot/shot_renderer.cc', 'build/args/shot.gn', 'scripts/build/icu-repack.ts', 'scripts/pnpm-lock.yaml',
+    'third_party/blink/renderer/platform/fonts/script_table_fallback.cc', 'third_party/blink/renderer/core/dom/document.cc',
+  ]) assert.deepEqual([isEngineInput(file), isWasmInput(file)], [true, true], `${file} is shared`);
+  for (const file of ['apps/wasm/index.mjs', 'scripts/verify/wasm.ts', 'scripts/verify/wasm-browser.ts']) {
+    assert.deepEqual([isEngineInput(file), isWasmInput(file), isWasmCheck(file)], [false, false, true], `${file} only repeats the comparison`);
+  }
+  for (const file of ['README.md', 'package.json', 'apps/typescript/package.json', 'apps/docs/wasm.md', '.github/workflows/wasm.yml', 'scripts/package/wasm.ts']) {
+    assert.deepEqual([isEngineInput(file), isWasmInput(file)], [false, false], `${file} is neither's`);
+  }
+});
+
+test('every wasm-only rule still names a file', async () => {
+  const {stdout} = await execa('git', ['--no-optional-locks', 'ls-files', '-z', '--full-name'], {cwd: resolve(), stripFinalNewline: false});
+  const files = stdout.split('\0').filter(Boolean);
+  assert.deepEqual(WASM_ONLY.filter((rule) => !files.some((file) => rule.test(file))), []);
+});
+
+// The SDK's version is not in the module's fingerprint by way of wasm.yml,
+// which is no input; it is by way of build/wasm.ts, if the two agree.
+test('wasm.yml installs the Emscripten build:wasm expects', async () => {
+  const yml = /EMSDK_VERSION: (\S+)/.exec(await readFile(resolve('.github/workflows/wasm.yml'), 'utf8'));
+  const script = /const sdkVersion = '([^']+)'/.exec(await readFile(resolve('scripts/build/wasm.ts'), 'utf8'));
+  assert.ok(yml && script);
+  assert.equal(yml[1], script[1]);
 });
 
 const tree: Entry[] = [

@@ -87,7 +87,7 @@ jobs:
     with:
       fingerprint: ${{ needs.engine.outputs.fingerprint }}
 
-  # The WebAssembly module at this fingerprint, built and compared with the
+  # The WebAssembly module for this tree, built and compared with the
   # engines above unless that has been done. After engine, whose Windows and
   # Linux builds it is compared with.
   wasm:
@@ -127,10 +127,11 @@ jobs:
           version: 9.15.9
       - run: pnpm -C scripts install --frozen-lockfile
 
-      - name: the eight engines and the module at this fingerprint
+      - name: the eight engines and the module for this tree
         env:
           GH_TOKEN: ${{ github.token }}
           FINGERPRINT: ${{ needs.engine.outputs.fingerprint }}
+          WASM: ${{ needs.wasm.outputs.fingerprint }}
         run: |
           command -v 7z >/dev/null || { sudo apt-get update && sudo apt-get install -y p7zip-full; }
           pnpm ci:engine-artifacts download-set --fingerprint "$FINGERPRINT" \
@@ -147,7 +148,7 @@ jobs:
             pnpm package:platform --from-archive "dist/node/$plat/shotium-node-$plat.7z" \
               --os "$os" --arch "$cpu" "${libc_args[@]}" --dest dist/npm
           done
-          pnpm ci:engine-artifacts download --name "wasm-$FINGERPRINT" --dir apps/wasm/dist
+          pnpm ci:engine-artifacts download --name "wasm-$WASM" --dir apps/wasm/dist
           pnpm package:wasm --dest dist/npm
           ls dist/npm
 

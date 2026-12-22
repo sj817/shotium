@@ -2,9 +2,9 @@ name: wasm
 
 # Builds the WebAssembly engine and holds it to the native engines' pixels.
 #
-#   resolve         what exists at this tree's fingerprint: the module
-#                   (wasm-<fingerprint>), and evidence that it was compared
-#                   (wasm-evidence-<fingerprint>-<tree of apps/wasm>)
+#   resolve         what exists for this tree: the module
+#                   (wasm-<wasm fingerprint>), and evidence that it was
+#                   compared (wasm-evidence-<wasm>-<engine>-<wasm-checks>)
 #   build           pnpm build:wasm on Linux, from the build directory the
 #                   last run saved; skipped when the module exists
 #   parity-windows  pnpm verify:wasm against the Windows engine, the module
@@ -17,8 +17,12 @@ name: wasm
 # both Bilibili articles, a text sample, the capture options and tiles
 # (scripts/verify/wasm.ts, apps/docs/wasm.md). Both jobs then run the package
 # in the runner's browsers, whose images must be the bytes Node makes. They
-# are skipped when the evidence exists: apps/wasm is not in the fingerprint,
-# so its tree is in the evidence's name.
+# are skipped when the evidence exists.
+#
+# The module has a fingerprint of its own (scripts/ci/fingerprint.ts): a
+# change only the native engines read does not build it again, and one only it
+# reads does not build them. The comparison is made again when either side, the
+# package or the scripts that compare changed, so the evidence names all three.
 #
 # preview.yml and publish.yml call this after engine.yml, whose Windows and
 # Linux engines it downloads. It does not call engine.yml itself: under those
@@ -31,7 +35,7 @@ on:
   workflow_call:
     outputs:
       fingerprint:
-        description: the engine fingerprint the module and the engines it was compared with share
+        description: the fingerprint the module is stored under, wasm-<fingerprint>
         value: ${{ jobs.resolve.outputs.fingerprint }}
 
 concurrency:
@@ -50,7 +54,8 @@ jobs:
     name: "resolve: shotium-wasm"
     runs-on: ubuntu-latest
     outputs:
-      fingerprint: ${{ steps.fingerprint.outputs.fingerprint }}
+      fingerprint: ${{ steps.exists.outputs.fingerprint }}
+      engine: ${{ steps.exists.outputs.engine }}
       evidence: ${{ steps.exists.outputs.evidence }}
       built: ${{ steps.exists.outputs.built }}
       verified: ${{ steps.exists.outputs.verified }}
@@ -68,24 +73,25 @@ jobs:
         with:
           version: 9.15.9
       - run: pnpm -C scripts install --frozen-lockfile
-      - id: fingerprint
-        run: pnpm ci:fingerprint --output
       - id: exists
         env:
           GH_TOKEN: ${{ github.token }}
-          FINGERPRINT: ${{ steps.fingerprint.outputs.fingerprint }}
         # Evidence counts only beside the module it is about: a module that
         # expired is built again, and then compared again.
         run: |
-          evidence="wasm-evidence-$FINGERPRINT-$(git rev-parse HEAD:apps/wasm | cut -c1-12)"
+          fingerprint=$(pnpm --silent ci:fingerprint --scope wasm)
+          engine=$(pnpm --silent ci:fingerprint)
+          evidence="wasm-evidence-$fingerprint-$engine-$(pnpm --silent ci:fingerprint --scope wasm-checks)"
           built=false
           verified=false
-          if pnpm ci:engine-artifacts find --name "wasm-$FINGERPRINT"; then
+          if pnpm ci:engine-artifacts find --name "wasm-$fingerprint"; then
             built=true
             if pnpm ci:engine-artifacts find --name "$evidence"; then verified=true; fi
           fi
           echo "built=$built verified=$verified"
           {
+            echo "fingerprint=$fingerprint"
+            echo "engine=$engine"
             echo "evidence=$evidence"
             echo "built=$built"
             echo "verified=$verified"
@@ -306,7 +312,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          pnpm ci:engine-artifacts download --name "engine-windows-amd64-${{ needs.resolve.outputs.fingerprint }}" --dir dist/engine
+          pnpm ci:engine-artifacts download --name "engine-windows-amd64-${{ needs.resolve.outputs.engine }}" --dir dist/engine
           7z x dist/engine/shotium-cli-windows-amd64.7z -odist/extract
           mkdir -p out/Shot
           cp -r dist/extract/shotium-cli-windows-amd64/* out/Shot/
@@ -349,7 +355,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          pnpm ci:engine-artifacts download --name "engine-linux-amd64-${{ needs.resolve.outputs.fingerprint }}" --dir dist/engine
+          pnpm ci:engine-artifacts download --name "engine-linux-amd64-${{ needs.resolve.outputs.engine }}" --dir dist/engine
           command -v 7z >/dev/null || { sudo apt-get update && sudo apt-get install -y p7zip-full; }
           7z x dist/engine/shotium-cli-linux-amd64.7z -odist/extract
           mkdir -p out/Shot
