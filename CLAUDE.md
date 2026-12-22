@@ -50,7 +50,8 @@ and workflow behaviour must agree with the current checkout.
 - Preserve the text path in `shot/shot_runtime.cc` and
   `shot/shot_font_manager.h`: Fontations draws and measures every font
   (DirectWrite only matches them on Windows), grayscale antialiasing, unhinted
-  outlines at subpixel positions, contrast 1 and gamma 1.8 on every platform,
+  outlines at subpixel positions, contrast 1 and gamma 1.8 (Skia's own pair on
+  macOS),
   `kUnknown_SkPixelGeometry`, ICU's default locale pinned to en-US. The same
   font files then render identical pixels on Windows, Linux and in
   WebAssembly; `wasm.yml` compares the module with both engines page by

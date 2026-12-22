@@ -271,8 +271,16 @@ void SetTextRenderStyle() {
 // as DirectWrite did before Windows text moved to Fontations: 99.9% of it over
 // serif, sans-serif, monospace and CJK lines at 12 to 28px. Linux's own pair
 // (0.2, 1.2) left text at 95% and Skia's default at 81%.
+//
+// Not on macOS: those numbers are for Fontations' coverage, and CoreText draws
+// there. It keeps the pair skia/BUILD.gn chose for it.
+#if BUILDFLAG(IS_MAC)
+constexpr float kTextContrast = SK_GAMMA_CONTRAST;
+constexpr float kTextGamma = SK_GAMMA_EXPONENT;
+#else
 constexpr float kTextContrast = 1.0f;
 constexpr float kTextGamma = 1.8f;
+#endif
 
 }  // namespace
 
