@@ -20,8 +20,10 @@ namespace shot {
 // There is no system to ask for a font there. A family a document names is
 // matched against this set by name. A generic family, or no family at all, is
 // the first font that was added, so that a host can choose the default by
-// adding it first. A character none of a document's families has is looked for
-// across the whole set, in the order the fonts were added.
+// adding it first. Everything else is chosen as on a Linux host with the same
+// fonts and fontconfig's default configuration: which font stands in for a
+// missing metric-compatible one, and which has a character that none of a
+// document's families has.
 //
 // Returns the instance's one manager, which the runtime installs as
 // skia::DefaultFontMgr().

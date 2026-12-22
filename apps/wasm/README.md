@@ -2,7 +2,7 @@
 
 [中文](README.zh.md)
 
-The shotium engine compiled to WebAssembly: Blink lays a document out and Skia draws it, inside a browser Worker, Node, or any other host that has WebAssembly and cannot load a native binary. It is the same engine as the native packages. Given the same font files it renders the same pixels as the Windows engine: every page of the engine's reftests and two 40,000-pixel articles compare identical.
+The shotium engine compiled to WebAssembly: Blink lays a document out and Skia draws it, inside a browser Worker, Node, or any other host that has WebAssembly and cannot load a native binary. It is the same engine as the native packages. Given the same font files it renders the same pixels as the Linux engine: every page of the engine's reftests and two 40,000-pixel articles compare identical. The Windows and macOS engines draw text with the system's own rasteriser, so glyph edges there differ.
 
 The module has one thread and needs no `SharedArrayBuffer`, so a page does not have to be cross-origin isolated to use it. It needs WebAssembly SIMD: Chrome and Edge 91, Firefox 89, Safari 16.4, Node 16.4 or later.
 
@@ -67,7 +67,7 @@ await createShotium({fonts: [
 - `addFont()` takes any of these later on, or a file's bytes: TrueType, OpenType, WOFF or WOFF2. Bytes are what the synchronous `screenshot()` needs, as it loads nothing.
 - What could not be loaded is in `missingFonts`.
 
-A family is found by any name its fonts carry, localized ones included (`微软雅黑` as well as `Microsoft YaHei`), and a variable font by each of its named instances, as a desktop lists them. The generic families mean what they do in Chrome: `serif` is Times New Roman, `sans-serif` Arial, `monospace` Courier New; when those are not there, the first font added stands in. `system-ui` is the family `systemFont` names, or nothing. A character no font of the document's has is looked for the way Windows and Linux look: in the families Windows prefers for its script, then in every font added, in order. An instance needs at least one font, and a capture without any is refused.
+A family is found by any name its fonts carry, localized ones included (`微软雅黑` as well as `Microsoft YaHei`), and a variable font by each of its named instances, as a desktop lists them. The generic families mean what they do in Chrome: `serif` is Times New Roman, `sans-serif` Arial, `monospace` Courier New; when those are not there, the first font added stands in. `system-ui` is the family `systemFont` names, or nothing. A character no font of the document's has is looked for the way a Linux host looks: in the best font for the text's `lang`, then in every font added, those fontconfig prefers first. A missing Arial, Times New Roman or Courier New is replaced by its Liberation counterpart, as there. An instance needs at least one font, and a capture without any is refused.
 
 **Subresources.** A synchronous call into WebAssembly cannot wait for its host, so a capture is given what it needs beforehand. `screenshot()` renders with what has been supplied and returns the URLs that were asked for and not found. `render()` does that for you: it lays the document out without drawing it, fetches what it asked for with `fetch`, supplies it, and repeats until nothing new is asked for; then it captures once. What it could not fetch is left in `missing`.
 
@@ -84,7 +84,7 @@ createPool(options?: {...the same, size?: number, maxMemory?: number}): Promise<
 
 - `wasm`: the compiled module's bytes or a URL for them. By default `shotium.wasm` is loaded from beside the loader.
 - `fonts`: fonts to add before the first capture.
-- `systemFont`: the family CSS `system-ui` means, the interface font a native engine reads from its desktop: `'Segoe UI'` on an English Windows, `'Microsoft YaHei UI'` on a Chinese one.
+- `systemFont`: the family CSS `system-ui` means: `'Segoe UI'`, for example. Without it `system-ui` matches nothing, as in the Linux engine.
 
 ```ts
 shotium.addFont(font | fonts): number
@@ -126,6 +126,6 @@ From a checkout of the repository:
 
 ```sh
 pnpm build:wasm            # writes apps/wasm/dist/shotium.mjs and shotium.wasm
-pnpm verify:wasm           # checks it under Node, against out/Shot's engine
+pnpm verify:wasm           # checks it under Node; --fonts compares it with the Linux engine
 pnpm verify:wasm-browser   # checks it in the browsers installed here
 ```

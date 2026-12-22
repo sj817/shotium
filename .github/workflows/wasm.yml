@@ -1,34 +1,32 @@
 name: wasm
 
-# Builds the WebAssembly engine and holds it to the native engines' pixels.
+# Builds the WebAssembly engine and holds it to the Linux engine's pixels.
 #
 #   resolve         what exists for this tree: the module
 #                   (wasm-<wasm fingerprint>), and evidence that it was
 #                   compared (wasm-evidence-<wasm>-<engine>-<wasm-checks>)
 #   build           pnpm build:wasm on Linux, from the build directory the
 #                   last run saved; skipped when the module exists
-#   parity-windows  pnpm verify:wasm against the Windows engine, the module
-#                   given the runner's Windows fonts
 #   parity-linux    pnpm verify:wasm against the Linux engine, both given
 #                   one directory of fonts and nothing else
 #   gate            one status for the callers; uploads the evidence
 #
 # The comparison is page for page and exact: every page in shot/testdata/demos,
 # both Bilibili articles, a text sample, the capture options and tiles
-# (scripts/verify/wasm.ts, apps/docs/wasm.md). Both jobs then run the package
-# in the runner's browsers, whose images must be the bytes Node makes. They
-# are skipped when the evidence exists.
+# (scripts/verify/wasm.ts, apps/docs/wasm.md). The job then runs the package in
+# the runner's browsers, whose images must be the bytes Node makes. It is
+# skipped when the evidence exists.
 #
 # The module has a fingerprint of its own (scripts/ci/fingerprint.ts): a
 # change only the native engines read does not build it again, and one only it
 # reads does not build them. The comparison is made again when either side, the
 # package or the scripts that compare changed, so the evidence names all three.
 #
-# preview.yml and publish.yml call this after engine.yml, whose Windows and
-# Linux engines it downloads. It does not call engine.yml itself: under those
+# preview.yml and publish.yml call this after engine.yml, whose Linux engine
+# it downloads. It does not call engine.yml itself: under those
 # callers that would be a fifth level of reusable workflows, and engine.yml
-# already stands at GitHub's four. A dispatch by hand therefore needs the two
-# engines to exist at the fingerprint.
+# already stands at GitHub's four. A dispatch by hand therefore needs that
+# engine to exist at the fingerprint.
 
 on:
   workflow_dispatch:
@@ -285,50 +283,6 @@ jobs:
           retention-days: 90
           overwrite: true
 
-  parity-windows:
-    name: "parity: shotium-wasm against windows-amd64"
-    needs: [resolve, build]
-    # build is skipped when the module exists, which would skip this too.
-    if: ${{ !cancelled() && needs.resolve.outputs.verified == 'false' && (needs.build.result == 'success' || needs.build.result == 'skipped') }}
-    runs-on: windows-2025
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v6
-        with:
-          node-version: 22
-      - uses: pnpm/action-setup@v6
-        with:
-          version: 9.15.9
-      - run: pnpm -C scripts install --frozen-lockfile
-
-      - name: the module
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: pnpm ci:engine-artifacts download --name "wasm-${{ needs.resolve.outputs.fingerprint }}" --dir apps/wasm/dist
-
-      - name: the Windows engine at this fingerprint
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          pnpm ci:engine-artifacts download --name "engine-windows-amd64-${{ needs.resolve.outputs.engine }}" --dir dist/engine
-          7z x dist/engine/shotium-cli-windows-amd64.7z -odist/extract
-          mkdir -p out/Shot
-          cp -r dist/extract/shotium-cli-windows-amd64/* out/Shot/
-          cat dist/engine/provenance.json
-
-      - name: compare
-        # The module is given the runner's Windows fonts that the comparison
-        # names, and system-ui the desktop's menu font, as the engine reads it.
-        run: pnpm verify:wasm --native out/Shot/shotium.exe
-
-      - name: in a browser
-        if: ${{ !cancelled() }}
-        run: |
-          pnpm verify:wasm-browser --browser chrome
-          pnpm verify:wasm-browser --browser edge
-
   parity-linux:
     name: "parity: shotium-wasm against linux-amd64"
     needs: [resolve, build]
@@ -367,7 +321,7 @@ jobs:
         # Chrome's generic families name Times New Roman, Arial and Courier
         # New, so the Microsoft core fonts are what both sides resolve them
         # to by name; Noto CJK and Noto Color Emoji cover what they do not.
-        # Copied under the Windows file names, whose order verify:wasm uses.
+        # Copied under the names verify:wasm orders them by.
         run: |
           echo ttf-mscorefonts-installer msttcorefonts/accepted-mscorefonts-eula select true | sudo debconf-set-selections
           sudo apt-get update
@@ -403,14 +357,14 @@ jobs:
 
   gate:
     name: "wasm: ${{ needs.resolve.outputs.fingerprint }}"
-    needs: [resolve, build, parity-windows, parity-linux]
+    needs: [resolve, build, parity-linux]
     if: always()
     runs-on: ubuntu-latest
     steps:
       - name: everything that ran succeeded
         env:
           VERIFIED: ${{ needs.resolve.outputs.verified }}
-          RESULTS: resolve=${{ needs.resolve.result }} build=${{ needs.build.result }} windows=${{ needs.parity-windows.result }} linux=${{ needs.parity-linux.result }}
+          RESULTS: resolve=${{ needs.resolve.result }} build=${{ needs.build.result }} linux=${{ needs.parity-linux.result }}
         # A skipped build is a module that existed. Skipped comparisons are
         # fine only when there is evidence they were made.
         run: |
@@ -418,7 +372,7 @@ jobs:
           for r in $RESULTS; do
             case "$r" in
               *=success|build=skipped) ;;
-              windows=skipped|linux=skipped) [ "$VERIFIED" = true ] || exit 1 ;;
+              linux=skipped) [ "$VERIFIED" = true ] || exit 1 ;;
               *) exit 1 ;;
             esac
           done

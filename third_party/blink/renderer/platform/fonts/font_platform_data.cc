@@ -226,8 +226,27 @@ WebFontRenderStyle FontPlatformData::QuerySystemRenderStyle(
     TextRenderingMode text_rendering) {
   WebFontRenderStyle result;
 
-#if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_FUCHSIA) && \
-    !BUILDFLAG(IS_IOS) && !BUILDFLAG(IS_ASMJS)
+#if BUILDFLAG(IS_ASMJS)
+  // shot: what a Linux host's fontconfig answers for an installed font with
+  // the configuration fontconfig ships: antialiased and slightly hinted, or
+  // above a device scale factor of one unhinted with subpixel advances
+  // (gfx::GetFontRenderParams()). A web font has no family here and keeps the
+  // defaults, as on Linux.
+  if (family.length()) {
+    result.use_bitmaps = true;
+    result.use_auto_hint = false;
+    const bool subpixel = FontCache::DeviceScaleFactor() > 1.0f;
+    result.use_hinting = !subpixel;
+    result.hint_style = static_cast<char>(subpixel ? SkFontHinting::kNone
+                                                   : SkFontHinting::kSlight);
+    result.use_anti_alias = true;
+    result.use_subpixel_rendering = false;
+    result.use_subpixel_positioning = subpixel;
+  }
+#endif
+
+#if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_FUCHSIA) && !BUILDFLAG(IS_IOS)
+#if !BUILDFLAG(IS_ASMJS)
   // If the font name is missing (i.e. probably a web font) or the sandbox is
   // disabled, use the system defaults.
   if (family.length() && Platform::Current()->GetSandboxSupport()) {
@@ -237,6 +256,7 @@ WebFontRenderStyle FontPlatformData::QuerySystemRenderStyle(
         family.data(), text_size, is_bold, is_italic,
         FontCache::DeviceScaleFactor(), &result);
   }
+#endif
 
   // If `text-rendering: geometric-precision`, use subpixel positioning.
   // https://svgwg.org/svg2-draft/painting.html#TextRenderingProperty
@@ -252,7 +272,7 @@ WebFontRenderStyle FontPlatformData::QuerySystemRenderStyle(
     result.hint_style = 0;
   }
 #endif  // !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_FUCHSIA) &&
-        // !BUILDFLAG(IS_IOS) && !BUILDFLAG(IS_ASMJS)
+        // !BUILDFLAG(IS_IOS)
 
   return result;
 }

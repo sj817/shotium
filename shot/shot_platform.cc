@@ -114,10 +114,32 @@ class ShotSandboxSupport final : public blink::WebSandboxSupport {
       bool is_italic,
       float device_scale_factor,
       blink::WebFontRenderStyle* out) override {
-    // No preference: text is drawn the same on every platform, with the
-    // settings shot_runtime.cc gives WebFontRenderStyle, rather than with
-    // whatever this host's fontconfig says for each strike.
     *out = blink::WebFontRenderStyle();
+    if (size < 0) {
+      return;
+    }
+
+    gfx::FontRenderParamsQuery query;
+    if (family && *family) {
+      query.families.emplace_back(family);
+    }
+    query.pixel_size = size;
+    query.style = is_italic ? gfx::Font::ITALIC : gfx::Font::NORMAL;
+    query.weight =
+        is_bold ? gfx::Font::Weight::BOLD : gfx::Font::Weight::NORMAL;
+    query.device_scale_factor = device_scale_factor;
+    const gfx::FontRenderParams params =
+        gfx::GetFontRenderParams(query, nullptr);
+
+    out->use_bitmaps = params.use_bitmaps;
+    out->use_auto_hint = params.autohinter;
+    out->use_hinting = params.hinting != gfx::FontRenderParams::HINTING_NONE;
+    out->hint_style = static_cast<char>(params.hinting);
+    out->use_anti_alias = params.antialiasing;
+    out->use_subpixel_rendering =
+        params.subpixel_rendering !=
+        gfx::FontRenderParams::SUBPIXEL_RENDERING_NONE;
+    out->use_subpixel_positioning = params.subpixel_positioning;
   }
 };
 

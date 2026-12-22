@@ -397,6 +397,7 @@ class BitWriter {
   void Put(uint64_t bits, unsigned count) {
     DCHECK_LE(count, 56u);
     const uint64_t word = pending_ | (bits << used_);
+#if defined(__wasm__)
     // One 8-byte store. span::copy_from() is an element loop that a native
     // compiler folds into this and WebAssembly's did not: it was a tenth of
     // a long page's capture there.
@@ -404,6 +405,9 @@ class BitWriter {
     const base::span<uint8_t, 8> dst = out_.first<8>();
     // SAFETY: `dst` and `bytes` are both exactly eight bytes.
     UNSAFE_BUFFERS(std::memcpy(dst.data(), bytes.data(), bytes.size()));
+#else
+    out_.first<8>().copy_from(base::U64ToLittleEndian(word));
+#endif
     used_ += count;
     out_ = out_.subspan(used_ / 8);
     pending_ = word >> (used_ & ~7u);

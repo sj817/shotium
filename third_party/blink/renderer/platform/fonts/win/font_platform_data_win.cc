@@ -41,25 +41,39 @@
 
 namespace blink {
 
-// shot: the SkFont every other platform builds, from the shared
-// WebFontRenderStyle. The typeface is Fontations here as well
-// (shot/shot_font_manager.h), so the same settings draw the same glyphs.
 SkFont FontPlatformData::CreateSkFont(const FontDescription*) const {
   SkFont font(typeface_);
-  style_.ApplyToSkFont(&font);
-
-  const float ts = text_size_ >= 0 ? text_size_ : 12;
-  font.setSize(SkFloatToScalar(ts));
+  font.setSize(SkFloatToScalar(text_size_));
   font.setEmbolden(synthetic_bold_);
   font.setSkewX(synthetic_italic_ ? -SK_Scalar1 / 4 : 0);
 
-  font.setEmbeddedBitmaps(!avoid_embedded_bitmaps_);
+  bool use_subpixel_rendering = style_.use_subpixel_rendering;
+  bool use_anti_alias = style_.use_anti_alias;
 
-  if (RuntimeEnabledFeatures::NoFontAntialiasingEnabled() &&
-      !WebTestSupport::IsFontAntialiasingEnabledForTest()) {
+  if (use_subpixel_rendering) {
+    font.setEdging(SkFont::Edging::kSubpixelAntiAlias);
+  } else if (use_anti_alias) {
+    font.setEdging(SkFont::Edging::kAntiAlias);
+  } else {
     font.setEdging(SkFont::Edging::kAlias);
   }
 
+  // Only use sub-pixel positioning if anti aliasing is enabled. Otherwise,
+  // without font smoothing, subpixel text positioning leads to uneven spacing
+  // since subpixel test placement coordinates would be passed to Skia, which
+  // only has non-antialiased glyphs to draw, so they necessarily get clamped at
+  // pixel positions, which leads to uneven spacing, either too close or too far
+  // away from adjacent glyphs. We avoid this by linking the two flags.
+  if (use_anti_alias) {
+    font.setSubpixel(true);
+  }
+
+  if (WebTestSupport::IsRunningWebTest() &&
+      !WebTestSupport::IsTextSubpixelPositioningAllowedForTest()) {
+    font.setSubpixel(false);
+  }
+
+  font.setEmbeddedBitmaps(!avoid_embedded_bitmaps_);
   return font;
 }
 

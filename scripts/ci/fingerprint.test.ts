@@ -55,7 +55,7 @@ test('the native engines and the WebAssembly module each follow their own files'
   ]) assert.deepEqual([isEngineInput(file), isWasmInput(file)], [true, false], `${file} is the native engines' alone`);
   for (const file of [
     'DEPS', 'BUILD.gn', 'shot/BUILD.gn', 'shot/shot_renderer.cc', 'build/args/shot.gn', 'scripts/build/icu-repack.ts', 'scripts/pnpm-lock.yaml',
-    'third_party/blink/renderer/platform/fonts/script_table_fallback.cc', 'third_party/blink/renderer/core/dom/document.cc',
+    'third_party/blink/renderer/platform/fonts/font_cache.cc', 'third_party/blink/renderer/core/dom/document.cc',
   ]) assert.deepEqual([isEngineInput(file), isWasmInput(file)], [true, true], `${file} is shared`);
   for (const file of ['apps/wasm/index.mjs', 'scripts/verify/wasm.ts', 'scripts/verify/wasm-browser.ts']) {
     assert.deepEqual([isEngineInput(file), isWasmInput(file), isWasmCheck(file)], [false, false, true], `${file} only repeats the comparison`);

@@ -48,24 +48,16 @@ CLI / --serve / C ABI / Node addon
 - [shot_runtime.cc](../../shot/shot_runtime.cc) owns process setup, fonts and
   feature flags. Keep `RasterInducingScroll` disabled: its paint operations
   require compositor scroll state that this engine does not provide.
-- Text is one path on Windows, Linux and WebAssembly: Fontations typefaces
-  (on Windows `shot_font_manager.cc` wraps the isolated DirectWrite
-  manager, which only matches families and fallback), one
-  `WebFontRenderStyle` and one contrast/gamma pair set in `shot_runtime.cc`
-  (macOS draws with CoreText and keeps Skia's own pair),
-  Blink's Fontations branches in `font_metrics.cc`, `simple_font_data.cc`
-  and `font_cache_skia_win.cc`, and fallback that asks Windows' script table
-  before the system on Linux and WebAssembly (`script_table_fallback.cc`). A platform branch there that is not about
-  *finding* fonts makes the same page render differently per platform. This
-  removes host ClearType/fontconfig/cache variation; it does not supply
-  identical fonts to different machines. Compare determinism in a
-  controlled environment and use explicit fonts in portable fixtures.
+- Preserve grayscale antialiasing, fixed gamma and the isolated Windows
+  DirectWrite factory. These remove host ClearType/cache variation; they do
+  not supply identical fonts to different machines. Compare determinism in
+  a controlled environment and use explicit fonts in portable fixtures.
   On Windows the menu, small-caption and status fonts read their system
   metrics on first use. Preserve explicit host overrides and the fallback
   height rules. Long unicode-range lists may share parsed values within
   one CSS stream after a full match including the delimiter. Skip sorting
   and merging only for ascending ranges separated by a gap. Windows keeps
-  up to 1024 glyph strikes under the existing byte limit. For plain
+  up to 1024 DirectWrite strikes under the existing byte limit. For plain
   horizontal Han text, a fragment completely outside a subset's ranges can
   move directly to the next face if the current face has no substitution
   tables. Preserve the fallback order, variation selectors and final attempt.
@@ -402,7 +394,7 @@ build loop. Read the affected workflow and source action for CI changes.
   each platform's engine comes from.
 - [wasm.yml](../../.github/workflows/wasm.yml) builds the WebAssembly
   engine with its own `build-dir-wasm` and compares it page by page with
-  the Windows and Linux engines of the same tree (apps/docs/wasm.md).
+  the Linux engine of the same tree (apps/docs/wasm.md).
   `preview.yml` and `publish.yml` call it after `engine.yml`; it cannot call
   that itself, which already uses all four levels of reusable workflows.
   The module has its own fingerprint (`pnpm ci:fingerprint --scope wasm`):

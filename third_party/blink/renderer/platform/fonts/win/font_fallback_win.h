@@ -40,7 +40,6 @@
 #include "third_party/blink/renderer/platform/wtf/text/wtf_string.h"
 
 class SkFontMgr;
-class SkTypeface;
 
 namespace blink {
 
@@ -48,16 +47,6 @@ namespace blink {
 // that characters belong to based on hard-coded tables that have been curated
 // over time. When scriptChecked is non-zero, the script used to determine the
 // family is returned.
-// Whether `typeface` answers to the family `name` (ASCII case-insensitive),
-// among all its localized family names: the family asked for rather than a
-// substitute a font manager chose for it.
-PLATFORM_EXPORT bool TypefaceHasFamilyName(const SkTypeface& typeface,
-                                           const char* name);
-
-// Forgets which of the tables' families are installed. On a desktop that is
-// asked once; a WebAssembly host can add fonts between documents.
-PLATFORM_EXPORT void ResetFallbackFamilies();
-
 PLATFORM_EXPORT const AtomicString& GetFallbackFamily(
     UChar32 character,
     FontDescription::GenericFamilyType,

@@ -51,11 +51,10 @@ void LegacyDisplayGlobals::SetCachedParams(SkPixelGeometry pixel_geometry,
                                            float text_gamma) {
   base::AutoLock lock(GetLock());
   g_pixel_geometry = pixel_geometry;
-  // shot: on every platform, not only Windows. shot_runtime.cc names one
-  // contrast and gamma so that Fontations text is drawn alike everywhere;
-  // outside Windows the values were dropped and skia/BUILD.gn's pair was used.
+#if BUILDFLAG(IS_WIN)
   g_text_contrast = text_contrast;
   g_text_gamma = text_gamma;
+#endif  // BUILDFLAG(IS_WIN)
 }
 
 // static

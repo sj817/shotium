@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-把 shotium 引擎编译成 WebAssembly：Blink 排版，Skia 绘制，跑在浏览器 Worker、Node，或者任何有 WebAssembly 但加载不了原生二进制的宿主里。它和原生包是同一个引擎。只要字体文件相同，它渲染出的像素就和 Windows 原生引擎一样：引擎自带的全部参照测试页，以及两篇四万多像素高的长文，逐像素比对完全一致。
+把 shotium 引擎编译成 WebAssembly：Blink 排版，Skia 绘制，跑在浏览器 Worker、Node，或者任何有 WebAssembly 但加载不了原生二进制的宿主里。它和原生包是同一个引擎。只要字体文件相同，它渲染出的像素就和 Linux 原生引擎一样：引擎自带的全部参照测试页，以及两篇四万多像素高的长文，逐像素比对完全一致。Windows 和 macOS 原生引擎用系统自己的字体光栅化，字形边缘会有差别。
 
 模块只有一个线程，不需要 `SharedArrayBuffer`，页面不必做跨源隔离就能用。它需要 WebAssembly SIMD：Chrome 和 Edge 91、Firefox 89、Safari 16.4、Node 16.4 及以上版本。
 
@@ -67,7 +67,7 @@ await createShotium({fonts: [
 - `addFont()` 可以随时再添加以上任何一种，也接受字体文件的字节：TrueType、OpenType、WOFF、WOFF2。同步的 `screenshot()` 不加载任何东西，要用它就得直接给字节。
 - 加载失败的字体会列在 `missingFonts` 里。
 
-字体族可以用它字体文件里的任何一个名字找到，本地化的名字也算（`微软雅黑` 和 `Microsoft YaHei` 都行）；可变字体的每个命名实例都单独算一个字面，和桌面系统列出它们的方式一样。通用字体族的含义和 Chrome 相同：`serif` 是 Times New Roman，`sans-serif` 是 Arial，`monospace` 是 Courier New；这些字体没有添加时，由第一个添加的字体顶替。`system-ui` 指向 `systemFont` 给的字体族，不给就不匹配任何字体。文档的字体里都没有的字符，按 Windows 和 Linux 的方式去找：先找 Windows 为这种文字指定的字体族，再按添加顺序在所有字体里找。实例里至少要有一个字体，一个都没有就截图会直接报错。
+字体族可以用它字体文件里的任何一个名字找到，本地化的名字也算（`微软雅黑` 和 `Microsoft YaHei` 都行）；可变字体的每个命名实例都单独算一个字面，和桌面系统列出它们的方式一样。通用字体族的含义和 Chrome 相同：`serif` 是 Times New Roman，`sans-serif` 是 Arial，`monospace` 是 Courier New；这些字体没有添加时，由第一个添加的字体顶替。`system-ui` 指向 `systemFont` 给的字体族，不给就不匹配任何字体。文档的字体里都没有的字符，按 Linux 的方式去找：先找最适合文字 `lang` 的字体，再在所有字体里找，fontconfig 优先的排在前面。没有 Arial、Times New Roman 或 Courier New 时，由对应的 Liberation 字体顶替，这也和 Linux 一样。实例里至少要有一个字体，一个都没有就截图会直接报错。
 
 **子资源。** 对 WebAssembly 的同步调用没法等宿主，所以渲染需要的东西要提前给。`screenshot()` 用已经提供的资源渲染，并返回文档请求了但没找到的 URL。`render()` 替你做完这件事：它先只排版、不绘制，看文档请求了哪些资源，用 `fetch` 取回来交给引擎；如此重复，直到不再有新的请求，最后只截一次图。取不回来的会留在 `missing` 里。
 
@@ -84,7 +84,7 @@ createPool(options?: {...the same, size?: number, maxMemory?: number}): Promise<
 
 - `wasm`：编译好的模块字节，或者它的 URL。默认从加载器旁边加载 `shotium.wasm`。
 - `fonts`：第一次渲染前要添加的字体。
-- `systemFont`：CSS `system-ui` 指向的字体族，也就是原生引擎从桌面系统读到的界面字体：英文 Windows 上是 `'Segoe UI'`，中文 Windows 上是 `'Microsoft YaHei UI'`。
+- `systemFont`：CSS `system-ui` 指向的字体族，例如 `'Segoe UI'`。不给时 `system-ui` 不匹配任何字体，和 Linux 引擎一样。
 
 ```ts
 shotium.addFont(font | fonts): number
@@ -126,6 +126,6 @@ node apps/wasm/demo/serve.mjs      # http://localhost:8787/demo/
 
 ```sh
 pnpm build:wasm            # 生成 apps/wasm/dist/shotium.mjs 和 shotium.wasm
-pnpm verify:wasm           # 在 Node 下检查，并与 out/Shot 的原生引擎对比
+pnpm verify:wasm           # 在 Node 下检查；加 --fonts 则与 Linux 原生引擎对比
 pnpm verify:wasm-browser   # 在本机已安装的浏览器里检查
 ```

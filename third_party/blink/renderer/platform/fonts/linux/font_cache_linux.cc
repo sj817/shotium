@@ -68,14 +68,6 @@ const SimpleFontData* FontCache::PlatformFallbackFontForCharacter(
     UChar32 c,
     const SimpleFontData*,
     FontFallbackPriority fallback_priority) {
-  // shot: Windows' questions first (script_table_fallback.cc), so that a host
-  // with the same fonts falls back as Windows and WebAssembly do; fontconfig
-  // answers what they do not.
-  if (const SimpleFontData* font_data =
-          FallbackAsWindowsDoes(font_description, c, fallback_priority)) {
-    return font_data;
-  }
-
   if (IsEmojiPresentationEmoji(fallback_priority)) {
     // FIXME crbug.com/591346: We're overriding the fallback character here
     // with the FAMILY emoji in the hope to find a suitable emoji font.
@@ -84,8 +76,15 @@ const SimpleFontData* FontCache::PlatformFallbackFontForCharacter(
     c = uchar::kFamily;
   }
 
-  // The font with standard style and weight was tried above, at Windows'
-  // threshold.
+  // First try the specified font with standard style & weight.
+  if (!IsEmojiPresentationEmoji(fallback_priority) &&
+      (font_description.Style() == kItalicSlopeValue ||
+       font_description.Weight() >= kBoldThreshold)) {
+    const SimpleFontData* font_data =
+        FallbackOnStandardFontStyle(font_description, c);
+    if (font_data)
+      return font_data;
+  }
 
   gfx::FallbackFontData fallback_font;
   if (!FontCache::GetFontForCharacter(

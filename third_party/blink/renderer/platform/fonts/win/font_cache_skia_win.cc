@@ -554,27 +554,20 @@ const FontPlatformData* FontCache::CreateFontPlatformData(
     }
   }
 
-  // shot: as font_cache_skia.cc decides them for every other platform. The
-  // typeface is Fontations, which reports the face's own weight rather than
-  // a DirectWrite simulation, and a page must embolden and slant the same
-  // way wherever it is rendered.
-  bool synthetic_bold =
-      (font_description.Weight() >
-           FontSelectionValue(200) +
-               FontSelectionValue(typeface->fontStyle().weight()) ||
-       font_description.IsSyntheticBold()) &&
-      font_description.GetFontSynthesisWeight() ==
-          FontDescription::kAutoFontSynthesisWeight;
+  bool synthetic_bold_requested =
+      (font_description.Weight() >= kBoldThreshold && !typeface->isBold()) ||
+      font_description.IsSyntheticBold();
 
-  bool synthetic_italic = (((font_description.Style() == kItalicSlopeValue) &&
-                            !typeface->isItalic()) ||
-                           font_description.IsSyntheticItalic()) &&
-                          font_description.GetFontSynthesisStyle() ==
-                              FontDescription::kAutoFontSynthesisStyle;
+  bool synthetic_italic_requested =
+      ((font_description.Style() == kItalicSlopeValue) &&
+       !typeface->isItalic()) ||
+      font_description.IsSyntheticItalic();
 
   FontPlatformData* result = MakeGarbageCollected<FontPlatformData>(
-      typeface, name.data(), font_size, synthetic_bold, synthetic_italic,
-      font_description.TextRendering(), font_description.ResolveFontFeatures(),
+      typeface, name.data(), font_size,
+      synthetic_bold_requested && font_description.SyntheticBoldAllowed(),
+      synthetic_italic_requested && font_description.SyntheticItalicAllowed(),
+      font_description.TextRendering(), ResolvedFontFeatures(),
       font_description.Orientation());
 
   result->SetAvoidEmbeddedBitmaps(

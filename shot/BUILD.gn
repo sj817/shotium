@@ -127,14 +127,6 @@ source_set("shot_core") {
     "shot_url_loader.h",
   ]
   sources += get_target_outputs(":shot_embedded_paks")
-  if (is_win) {
-    # DirectWrite finds the fonts; Fontations draws them, as on Linux and in
-    # WebAssembly.
-    sources += [
-      "shot_font_manager.cc",
-      "shot_font_manager.h",
-    ]
-  }
   if (is_wasm) {
     # What stands in for the system and the network there: the host's
     # fonts, and the bytes it supplies for what a document references.

@@ -47,16 +47,14 @@ and workflow behaviour must agree with the current checkout.
 - Blink initialisation is process-wide and cannot be restarted. Keep Blink
   work serialised through the engine service. Parallel rendering uses
   separate processes; destroying a handle does not reset Blink.
-- Preserve the text path in `shot/shot_runtime.cc` and
-  `shot/shot_font_manager.h`: Fontations draws and measures every font
-  (DirectWrite only matches them on Windows), grayscale antialiasing, unhinted
-  outlines at subpixel positions, contrast 1 and gamma 1.8 (Skia's own pair on
-  macOS),
-  `kUnknown_SkPixelGeometry`, ICU's default locale pinned to en-US. The same
-  font files then render identical pixels on Windows, Linux and in
-  WebAssembly; `wasm.yml` compares the module with both engines page by
-  page. Which fonts a host has still differs, and macOS still draws with
-  CoreText.
+- Preserve font rasterisation settings in `shot/shot_runtime.cc`: grayscale
+  antialiasing, fixed gamma, `kUnknown_SkPixelGeometry`, isolated DirectWrite
+  on Windows. Repeated renders in the same environment must be deterministic.
+  Host fonts can differ; this is not a promise of identical pixels across OSes.
+- WebAssembly follows the Linux engine: given the same font files it renders
+  Linux's pixels, which `wasm.yml` checks page by page. What it needs goes
+  under `is_wasm` or `BUILDFLAG(IS_ASMJS)`; never change what a native engine
+  renders to make the module agree with it.
 - The C ABI in `shot/shot_api.h` has no Chromium headers or C++ ownership
   crossing the boundary. Free returned buffers through the matching API.
 - The published TypeScript package has zero runtime dependencies. Importing
@@ -157,7 +155,7 @@ check; they do not require an engine rebuild.
 | TypeScript package | `pnpm -C apps/typescript build`, `pnpm -C apps/typescript check:types`; native/API changes also need the relevant engine checks |
 | Benchmark harness | `pnpm -C apps/benchmark check`; use its README for actual measurements |
 | Engine, native binding, ABI or rendering | Build affected targets, then follow `verify-engine` |
-| WebAssembly engine or `apps/wasm` | `pnpm build:wasm`, then `pnpm verify:wasm` (compares with `out/Shot`'s engine) and `pnpm verify:wasm-browser`; `wasm.yml` compares with Windows and Linux in CI |
+| WebAssembly engine or `apps/wasm` | `pnpm build:wasm`, then `pnpm verify:wasm` and `pnpm verify:wasm-browser`; `--fonts <dir>` on Linux, and `wasm.yml` in CI, compare with the Linux engine |
 | File or dependency removal | Cut skill, including `pnpm missing-inputs out/Shot` and platform checks |
 | Shared demo card | `pnpm demo:sync`, then `pnpm demo:sync --check` |
 

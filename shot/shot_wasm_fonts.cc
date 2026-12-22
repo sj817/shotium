@@ -6,10 +6,12 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <limits>
 #include <map>
 #include <memory>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -17,7 +19,6 @@
 #include "base/strings/string_util.h"
 #include "third_party/blink/renderer/platform/fonts/font_cache.h"
 #include "third_party/blink/renderer/platform/fonts/web_font_decoder.h"
-#include "third_party/blink/renderer/platform/fonts/win/font_fallback_win.h"
 #include "third_party/blink/renderer/platform/wtf/shared_buffer.h"
 #include "third_party/skia/include/core/SkData.h"
 #include "third_party/skia/include/core/SkFontArguments.h"
@@ -34,13 +35,193 @@ namespace shot {
 
 namespace {
 
+// Families fontconfig's default configuration prefers for text that names none,
+// best first: the sans-serif lists of its 60-latin.conf and 65-nonlatin.conf.
+int SansPreference(std::string_view name) {
+  static constexpr std::string_view kPreferred[] = {
+      "Noto Sans", "DejaVu Sans", "Verdana", "Arial", "Albany AMT",
+      "Luxi Sans", "Nimbus Sans L", "Nimbus Sans", "Helvetica",
+      "Lucida Sans Unicode", "BPG Glaho International", "Tahoma", "Nachlieli",
+      "Yudit Unicode", "Kerkis", "ArmNet Helvetica", "Artsounk", "BPG UTF8 M",
+      "Waree", "Loma", "Garuda", "Umpush", "Saysettha Unicode",
+      "JG Lao Old Arial", "GF Zemen Unicode", "Pigiarniq", "B Davat",
+      "B Compset", "Kacst-Qr", "Urdu Nastaliq Unicode", "Raghindi",
+      "Mukti Narrow", "padmaa", "Hapax Berbère", "MS Gothic",
+      "UmePlus P Gothic", "Microsoft YaHei", "Microsoft JhengHei",
+      "WenQuanYi Zen Hei", "WenQuanYi Bitmap Song", "AR PL ShanHeiSun Uni",
+      "AR PL New Sung", "Hiragino Sans", "PingFang SC", "PingFang TC",
+      "PingFang HK", "Hiragino Sans CNS", "Hiragino Sans GB",
+      "MgOpen Moderna", "MgOpen Modata", "MgOpen Cosmetica", "VL Gothic",
+      "IPAMonaGothic", "IPAGothic", "Sazanami Gothic", "Kochi Gothic",
+      "AR PL KaitiM GB", "AR PL KaitiM Big5", "AR PL SungtiL GB",
+      "AR PL Mingti2L Big5", "ＭＳ ゴシック", "ZYSong18030", "NanumGothic",
+      "UnDotum", "Baekmuk Dotum", "Baekmuk Gulim", "Apple SD Gothic Neo",
+      "KacstQura", "Lohit Bengali", "Lohit Gujarati", "Lohit Hindi",
+      "Lohit Marathi", "Lohit Maithili", "Lohit Kashmiri", "Lohit Konkani",
+      "Lohit Nepali", "Lohit Sindhi", "Lohit Punjabi", "Lohit Tamil", "Meera",
+      "Lohit Malayalam", "Lohit Kannada", "Lohit Telugu", "Lohit Oriya",
+      "LKLUG",
+  };
+  const auto* const it =
+      std::ranges::find_if(kPreferred, [name](std::string_view preferred) {
+        return base::EqualsCaseInsensitiveASCII(preferred, name);
+      });
+  return static_cast<int>(it - std::begin(kPreferred));
+}
+
+// The same for emoji, from 60-generic.conf.
+int EmojiPreference(std::string_view name) {
+  static constexpr std::string_view kPreferred[] = {
+      "Noto Color Emoji",    "Apple Color Emoji", "Segoe UI Emoji",
+      "Twitter Color Emoji", "EmojiOne Mozilla",  "Emoji Two",
+      "JoyPixels",           "Emoji One",         "Noto Emoji",
+      "Android Emoji",
+  };
+  const auto* const it =
+      std::ranges::find_if(kPreferred, [name](std::string_view preferred) {
+        return base::EqualsCaseInsensitiveASCII(preferred, name);
+      });
+  return static_cast<int>(it - std::begin(kPreferred));
+}
+
+// Families Linux takes for one another when the one named is absent: the
+// classes of Skia's SkFontConfigInterface_direct.cpp, and no others.
+std::vector<std::string_view> InterchangeableWith(std::string_view name) {
+  static constexpr std::string_view kClasses[][5] = {
+      {"Arial", "Arimo", "Liberation Sans"},
+      {"Times New Roman", "Tinos", "Liberation Serif"},
+      {"Courier New", "Cousine", "Liberation Mono"},
+      {"Symbol", "Symbol Neu"},
+      {"MS PGothic", "ＭＳ Ｐゴシック", "Noto Sans CJK JP", "IPAPGothic", "MotoyaG04Gothic"},
+      {"MS Gothic", "ＭＳ ゴシック", "Noto Sans Mono CJK JP", "IPAGothic", "MotoyaG04GothicMono"},
+      {"MS PMincho", "ＭＳ Ｐ明朝", "Noto Serif CJK JP", "IPAPMincho", "MotoyaG04Mincho"},
+      {"MS Mincho", "ＭＳ 明朝", "Noto Serif CJK JP", "IPAMincho", "MotoyaG04MinchoMono"},
+      {"Simsun", "宋体", "Noto Serif CJK SC", "MSung GB18030", "Song ASC"},
+      {"NSimsun", "新宋体", "Noto Serif CJK SC", "MSung GB18030", "N Song ASC"},
+      {"Simhei", "黑体", "Noto Sans CJK SC", "MYingHeiGB18030", "MYingHeiB5HK"},
+      {"PMingLiU", "新細明體", "Noto Serif CJK TC", "MSung B5HK"},
+      {"MingLiU", "細明體", "Noto Serif CJK TC", "MSung B5HK"},
+      {"PMingLiU_HKSCS", "新細明體_HKSCS", "Noto Serif CJK TC", "MSung B5HK"},
+      {"MingLiU_HKSCS", "細明體_HKSCS", "Noto Serif CJK TC", "MSung B5HK"},
+      {"Cambria", "Caladea"},
+      {"Calibri", "Carlito"},
+  };
+  std::vector<std::string_view> names;
+  for (const auto& members : kClasses) {
+    if (std::ranges::any_of(members, [name](std::string_view member) {
+          return base::EqualsCaseInsensitiveASCII(member, name);
+        })) {
+      for (std::string_view member : members) {
+        if (!member.empty()) {
+          names.push_back(member);
+        }
+      }
+      break;
+    }
+  }
+  return names;
+}
+
+// A CSS weight on fontconfig's scale, on which it measures distances.
+int FontconfigWeight(int weight) {
+  static constexpr std::pair<int, int> kScale[] = {
+      {100, 0},   {200, 40},  {300, 50},  {350, 55},  {380, 75},  {400, 80},
+      {500, 100}, {600, 180}, {700, 200}, {800, 205}, {900, 210}, {1000, 215},
+  };
+  for (size_t i = 1; i < std::size(kScale); ++i) {
+    if (weight < kScale[i].first) {
+      const auto& [from, low] = kScale[i - 1];
+      const auto& [to, high] = kScale[i];
+      return low + std::max(weight - from, 0) * (high - low) / (to - from);
+    }
+  }
+  return kScale[std::size(kScale) - 1].second;
+}
+
+// How far a face is from `wanted` as fontconfig has it: slant decides, then
+// weight, then width.
+std::tuple<int, int, int> StyleDistance(const SkFontStyle& face,
+                                        const SkFontStyle& wanted) {
+  const auto slant = [](const SkFontStyle& style) {
+    return style.slant() == SkFontStyle::kUpright_Slant  ? 0
+           : style.slant() == SkFontStyle::kItalic_Slant ? 100
+                                                         : 110;
+  };
+  return {std::abs(slant(face) - slant(wanted)),
+          std::abs(FontconfigWeight(face.weight()) -
+                   FontconfigWeight(wanted.weight())),
+          std::abs(face.width() - wanted.width())};
+}
+
+// The CJK languages fontconfig tells fonts apart by; every other language's
+// text falls back in one order.
+enum class Cjk { kNone, kJapanese, kSimplified, kKorean, kTraditional };
+
+Cjk CjkLanguage(std::string_view locale) {
+  const auto starts = [locale](std::string_view prefix) {
+    return base::StartsWith(locale, prefix,
+                            base::CompareCase::INSENSITIVE_ASCII);
+  };
+  if (starts("ja")) {
+    return Cjk::kJapanese;
+  }
+  if (starts("ko")) {
+    return Cjk::kKorean;
+  }
+  if (starts("zh-tw") || starts("zh-hk") || starts("zh-mo") ||
+      starts("zh-hant")) {
+    return Cjk::kTraditional;
+  }
+  return starts("zh") ? Cjk::kSimplified : Cjk::kNone;
+}
+
+// Whether a font is for `language`. A font that declares one CJK code page is
+// for that language alone; any other is for those whose characters it has.
+bool IsFontFor(const SkTypeface& face, Cjk language) {
+  uint8_t pages[4] = {};
+  constexpr size_t kCodePageRange1 = 78;
+  if (face.getTableData(SkSetFourByteTag('O', 'S', '/', '2'), kCodePageRange1,
+                        sizeof(pages), pages) == sizeof(pages)) {
+    // Bits 17 to 20: Japanese, Simplified Chinese, Korean, Traditional.
+    const int declared = (pages[1] >> 1) & 0xf;
+    if (declared && !(declared & (declared - 1))) {
+      return declared == 1 << (static_cast<int>(language) - 1);
+    }
+  }
+  static constexpr SkUnichar kSample[][2] = {
+      {0, 0}, {0x3042, 0x51E6}, {0x4EEC, 0x9F99}, {0xD55C, 0xAE00},
+      {0x5011, 0x9F8D}};
+  return std::ranges::all_of(kSample[static_cast<int>(language)],
+                             [&face](SkUnichar character) {
+                               return face.unicharToGlyph(character) != 0;
+                             });
+}
+
+// Noto's CJK fonts all have every CJK language, and their own configuration
+// file names the one for each.
+std::string_view NotoCjkFor(Cjk language, std::string_view locale) {
+  if (base::StartsWith(locale, "zh-hk", base::CompareCase::INSENSITIVE_ASCII)) {
+    return "Noto Sans CJK HK";
+  }
+  static constexpr std::string_view kNames[] = {
+      "", "Noto Sans CJK JP", "Noto Sans CJK SC", "Noto Sans CJK KR",
+      "Noto Sans CJK TC"};
+  return kNames[static_cast<int>(language)];
+}
+
 // The faces that share a family name.
 class Family final : public SkFontStyleSet {
  public:
   explicit Family(std::string name) : name_(std::move(name)) {}
 
   const std::string& name() const { return name_; }
-  void Add(sk_sp<SkTypeface> face) { faces_.push_back(std::move(face)); }
+  // `serial` counts every face added, whatever its family.
+  void Add(sk_sp<SkTypeface> face, int serial) {
+    faces_.push_back(std::move(face));
+    serials_.push_back(serial);
+  }
+  int serial(int index) const { return serials_[static_cast<size_t>(index)]; }
+  const std::vector<sk_sp<SkTypeface>>& faces() const { return faces_; }
 
   // Puts `whole` where `face` was, or takes `face` out if `whole` is null.
   bool Replace(const SkTypeface* face, sk_sp<SkTypeface> whole) {
@@ -51,6 +232,7 @@ class Family final : public SkFontStyleSet {
     if (whole) {
       *it = std::move(whole);
     } else {
+      serials_.erase(serials_.begin() + (it - faces_.begin()));
       faces_.erase(it);
     }
     return true;
@@ -76,21 +258,6 @@ class Family final : public SkFontStyleSet {
     }
   }
 
-  // The face nearest `style` that has a glyph for `character`, or the first
-  // that has one at all: a family's bold may cover what its regular does not.
-  sk_sp<SkTypeface> FaceWith(SkUnichar character, const SkFontStyle& style) {
-    sk_sp<SkTypeface> nearest = matchStyleCSS3(style);
-    if (nearest && nearest->unicharToGlyph(character)) {
-      return nearest;
-    }
-    for (const sk_sp<SkTypeface>& face : faces_) {
-      if (face->unicharToGlyph(character)) {
-        return face;
-      }
-    }
-    return nullptr;
-  }
-
   // SkFontStyleSet:
   int count() override { return static_cast<int>(faces_.size()); }
   void getStyle(int index, SkFontStyle* style, SkString* name) override {
@@ -105,13 +272,18 @@ class Family final : public SkFontStyleSet {
     return faces_[static_cast<size_t>(index)];
   }
   sk_sp<SkTypeface> matchStyle(const SkFontStyle& pattern) override {
-    return matchStyleCSS3(pattern);
+    const auto nearest =
+        std::ranges::min_element(faces_, {}, [&](const auto& face) {
+          return StyleDistance(face->fontStyle(), pattern);
+        });
+    return nearest == faces_.end() ? nullptr : *nearest;
   }
 
  private:
   const std::string name_;
   std::vector<std::string> aliases_;
   std::vector<sk_sp<SkTypeface>> faces_;
+  std::vector<int> serials_;
 };
 
 // What blink asks for when a document names no family that exists: the CSS
@@ -385,7 +557,7 @@ class Manager final : public SkFontMgr {
       }
     }
     names->unref();
-    family->Add(std::move(face));
+    family->Add(std::move(face), next_serial_++);
   }
 
   Family* Find(const char name[]) const {
@@ -398,6 +570,50 @@ class Manager final : public SkFontMgr {
       }
     }
     return nullptr;
+  }
+
+  // The font Linux falls back on for `character`: gfx::GetFallbackFontForChar(),
+  // which takes the first with the character out of FcFontSort()'s order. That
+  // is the best font for the language, and after it all of them by preference,
+  // then nearness to a regular style, then the order they were found in.
+  sk_sp<SkTypeface> InstalledFaceFor(SkUnichar character,
+                                     std::string_view locale) const {
+    const bool emoji =
+        base::EqualsCaseInsensitiveASCII(locale, blink::kColorEmojiLocale);
+    const Cjk language = CjkLanguage(locale);
+    using Rank = std::tuple<int, std::tuple<int, int, int>, int>;
+    constexpr int kLast = std::numeric_limits<int>::max();
+    const Rank unranked{kLast, {}, kLast};
+    Rank best_rank = unranked;
+    Rank language_rank = unranked;
+    sk_sp<SkTypeface> best;
+    sk_sp<SkTypeface> for_language;
+    for (const sk_sp<Family>& family : families_) {
+      int preference = emoji ? EmojiPreference(family->name())
+                             : SansPreference(family->name());
+      if (language != Cjk::kNone && family->Named(NotoCjkFor(language, locale))) {
+        preference = -1;
+      }
+      for (int index = 0; index < family->count(); ++index) {
+        const sk_sp<SkTypeface>& face =
+            family->faces()[static_cast<size_t>(index)];
+        const Rank rank{preference,
+                        StyleDistance(face->fontStyle(), SkFontStyle()),
+                        family->serial(index)};
+        if (rank < best_rank && face->unicharToGlyph(character)) {
+          best_rank = rank;
+          best = face;
+        }
+        if (language != Cjk::kNone && rank < language_rank &&
+            IsFontFor(*face, language)) {
+          language_rank = rank;
+          for_language = face;
+        }
+      }
+    }
+    return for_language && for_language->unicharToGlyph(character)
+               ? for_language
+               : best;
   }
 
   // The web font for `character`: of the first family that covers it, the
@@ -459,6 +675,13 @@ class Manager final : public SkFontMgr {
     if (Family* family = Find(name)) {
       return family->matchStyle(style);
     }
+    if (name) {
+      for (std::string_view other : InterchangeableWith(name)) {
+        if (Family* family = Find(std::string(other).c_str())) {
+          return family->matchStyle(style);
+        }
+      }
+    }
     if (name && !IsGenericFamily(name)) {
       return nullptr;
     }
@@ -471,15 +694,9 @@ class Manager final : public SkFontMgr {
       const char* bcp47[],
       int bcp47_count,
       SkUnichar character) const override {
-    if (Family* named = Find(name)) {
-      if (sk_sp<SkTypeface> face = named->FaceWith(character, style)) {
-        return face;
-      }
-    }
-    for (const sk_sp<Family>& family : families_) {
-      if (sk_sp<SkTypeface> face = family->FaceWith(character, style)) {
-        return face;
-      }
+    const std::string_view locale = bcp47_count > 0 ? bcp47[0] : "";
+    if (sk_sp<SkTypeface> face = InstalledFaceFor(character, locale)) {
+      return face;
     }
     return WebFaceFor(character, style);
   }
@@ -508,6 +725,7 @@ class Manager final : public SkFontMgr {
   // Turns bytes into typefaces; it has no fonts of its own.
   const sk_sp<SkFontMgr> loader_;
   std::vector<sk_sp<Family>> families_;
+  int next_serial_ = 0;
   // The faces in families_ that are still outlines.
   std::vector<FaceRecord> pending_;
   // Matching is const in SkFontMgr, and is where these two change.
@@ -530,7 +748,6 @@ namespace {
 
 // The fonts changed: everything Blink concluded from them is stale.
 void FontsChanged() {
-  blink::ResetFallbackFamilies();
   blink::FontCache::Get().Invalidate();
 }
 

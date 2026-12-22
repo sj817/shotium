@@ -231,9 +231,9 @@ export interface CreateOptions {
   /** Fonts to add before the first capture; the first is the default. */
   fonts?: Font | (Font | Font[])[];
   /**
-   * The family CSS `system-ui` means, as a desktop's interface font does for
-   * a native engine: `'Segoe UI'` renders like Windows. Unset, `system-ui`
-   * matches nothing and the rest of the declared stack decides.
+   * The family CSS `system-ui` means, such as `'Segoe UI'`. Unset, `system-ui`
+   * matches nothing and the rest of the declared stack decides, as in the
+   * Linux engine.
    */
   systemFont?: string;
 }
