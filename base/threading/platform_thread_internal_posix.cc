@@ -31,7 +31,7 @@ ThreadType NiceValueToThreadTypeForTest(int nice_value) {
 }
 
 int GetCurrentThreadNiceValue() {
-  return GetThreadNiceValue(PlatformThreadId{0});
+  return GetThreadNiceValue(PlatformThreadId());
 }
 
 int GetThreadNiceValue(PlatformThreadId id) {

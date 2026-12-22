@@ -287,6 +287,23 @@ const whitelist = [
   // So no platform's graph records cxxabi.h, and every Linux and macOS
   // compile needs it.
   'third_party/libc++abi/src/include/',
+  // Read only by the WebAssembly engine (pnpm build:wasm): what a 32-bit or
+  // Emscripten build selects and no native platform does. No workflow exports
+  // that graph yet, so these are named here; an export would replace them.
+  'base/allocator/partition_allocator/src/partition_alloc/encoded_next_freelist.h',
+  'base/base_paths_wasm.cc', 'base/files/dir_reader_fallback.h', 'base/process/memory_stubs.cc',
+  'base/system/sys_info_wasm.cc', 'base/threading/platform_thread_wasm.cc',
+  'net/base/platform_mime_util_fuchsia.cc',
+  'third_party/abseil-cpp/absl/debugging/internal/stacktrace_emscripten-inl.inc',
+  'third_party/abseil-cpp/absl/debugging/symbolize_emscripten.inc',
+  'third_party/blink/renderer/platform/fonts/wasm/',
+  'third_party/blink/renderer/platform/heap/wasm_heap_platform.cc',
+  'third_party/blink/renderer/platform/heap/wasm_heap_platform.h',
+  'third_party/boringssl/src/third_party/fiat/curve25519_32.h',
+  'third_party/boringssl/src/third_party/fiat/p256_32.h',
+  'third_party/boringssl/src/third_party/fiat/p256_field_32.br.c.inc',
+  'third_party/cppgc/wasm/', 'third_party/highway/src/hwy/ops/wasm_128-inl.h',
+  'third_party/zlib/inflate.c',
 ];
 
 // Rule 8. A path under build/ with one of these as a directory name belongs to

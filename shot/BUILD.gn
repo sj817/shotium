@@ -127,6 +127,16 @@ source_set("shot_core") {
     "shot_url_loader.h",
   ]
   sources += get_target_outputs(":shot_embedded_paks")
+  if (is_wasm) {
+    # What stands in for the system and the network there: the host's
+    # fonts, and the bytes it supplies for what a document references.
+    sources += [
+      "shot_wasm_fonts.cc",
+      "shot_wasm_fonts.h",
+      "shot_wasm_resources.cc",
+      "shot_wasm_resources.h",
+    ]
+  }
   deps = [
     ":shot_embedded_paks",
     "//crypto",
@@ -344,5 +354,63 @@ shared_library("shot_node") {
       "-Wl,--as-needed",
       "-Wl,--version-script=" + rebase_path("shot_node.map", root_build_dir),
     ]
+  }
+}
+
+# shotium.wasm and the ES module that loads it: the same engine, entered from
+# JavaScript, for a host that cannot load a native binary.
+#
+# It is built in //build/toolchain/wasm:wasm and reached from the host's
+# default toolchain through :wasm below. See shot_wasm.cc for what differs
+# from the other entry points: one thread, and no network stack.
+if (is_wasm) {
+  executable("shot_wasm") {
+    output_name = "shotium"
+
+    sources = [ "shot_wasm.cc" ]
+
+    deps = [ ":shot_core" ]
+
+    configs += [ "//build/config/compiler:wexit_time_destructors" ]
+
+    ldflags = [
+      # A library for its host to call into, with no main() to run.
+      "--no-entry",
+      "-sENVIRONMENT=web,worker,node",
+
+      # Layout recurses as deep as the document nests. Blink sizes its own
+      # recursion limits from the stack it finds, so this is what a deep page
+      # gets rather than what overflows.
+      "-sSTACK_SIZE=8388608",
+      "-sINITIAL_MEMORY=134217728",
+      # All that wasm32 can address. ALLOW_MEMORY_GROWTH alone stops at 2 GB,
+      # which a long page at a high scale can reach.
+      "-sMAXIMUM_MEMORY=4GB",
+      "-sEXPORTED_FUNCTIONS=_malloc,_free",
+      "-sEXPORTED_RUNTIME_METHODS=HEAPU8,UTF8ToString,stringToUTF8,lengthBytesUTF8",
+
+      # A function this platform has no implementation of links as a stub
+      # that aborts when it is called, so only what a capture reaches has to
+      # exist. What is left unresolved is what no capture reaches: watching
+      # descriptors, reading ELF headers, the font service of a desktop.
+      "-sERROR_ON_UNDEFINED_SYMBOLS=0",
+
+      # emcc links at -O0 unless told otherwise, which skips binaryen's
+      # whole-module optimiser. -O2 runs it; it keeps IEEE semantics, so the
+      # pixels are the same.
+      "-O2",
+    ]
+    if (shot_wasm_diagnostics) {
+      ldflags += [
+        "-sASSERTIONS=1",
+        "--profiling-funcs",
+      ]
+    }
+  }
+}
+
+if (shot_enable_wasm && current_toolchain == default_toolchain) {
+  group("wasm") {
+    deps = [ ":shot_wasm(//build/toolchain/wasm:wasm)" ]
   }
 }

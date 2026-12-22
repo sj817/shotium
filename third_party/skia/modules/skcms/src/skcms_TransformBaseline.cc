@@ -16,7 +16,9 @@
 
 #if defined(__ARM_NEON)
     #include <arm_neon.h>
-#elif defined(__SSE__)
+// shot: not in WebAssembly, where Emscripten lowers SSE2 onto wasm SIMD and
+// stops there; skcms takes its portable vector path, as it would anyway.
+#elif defined(__SSE__) && !defined(__EMSCRIPTEN__)
     #include <immintrin.h>
 
     #if defined(__clang__)

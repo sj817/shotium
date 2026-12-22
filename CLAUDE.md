@@ -51,6 +51,10 @@ and workflow behaviour must agree with the current checkout.
   antialiasing, fixed gamma, `kUnknown_SkPixelGeometry`, isolated DirectWrite
   on Windows. Repeated renders in the same environment must be deterministic.
   Host fonts can differ; this is not a promise of identical pixels across OSes.
+- WebAssembly follows the Linux engine: given the same font files it renders
+  Linux's pixels, which `wasm.yml` checks page by page. What it needs goes
+  under `is_wasm` or `BUILDFLAG(IS_ASMJS)`; never change what a native engine
+  renders to make the module agree with it.
 - The C ABI in `shot/shot_api.h` has no Chromium headers or C++ ownership
   crossing the boundary. Free returned buffers through the matching API.
 - The published TypeScript package has zero runtime dependencies. Importing
@@ -77,6 +81,7 @@ and workflow behaviour must agree with the current checkout.
 | `.github/workflows/` | Package checks, engine builds, delivery, benchmarks and publishing |
 | `shot/testdata/`, `apps/test/render/` | Offline fixtures, reftests and pixel regression |
 | `apps/c-abi/`, `apps/{go,python,rust,csharp,java}/` | C ABI documentation and language demos |
+| `apps/wasm/` | WebAssembly package: loader wrapper, types and a Worker demo around `shotium.wasm` |
 | `apps/demo-card/` | Source card shared by demos and README assets |
 | `apps/benchmark/`, `apps/benchmark-site/` | Measurement harness and published reports |
 | `apps/docs/` | Design history, engineering references and benchmark evidence |
@@ -99,6 +104,7 @@ before following its procedure; do not load every skill for every task.
 | Change public options, ABI or protocol | [API changes](apps/docs/agent-reference.md#api-changes) |
 | Add or change repository tooling | [tooling conventions](apps/docs/agent-reference.md#tooling-conventions) |
 | Change build infrastructure or CI | [build and CI](apps/docs/agent-reference.md#build-and-ci) and the affected workflow |
+| Build or change the WebAssembly engine | [WebAssembly engine](apps/docs/wasm.md) |
 | Sync upstream Chromium | [sync procedure](apps/docs/upstream-sync.md) and [sync tool](apps/docs/upstream-sync-tool.md) |
 
 Agents that discover skills through `.agents/skills/` use links to these
@@ -131,6 +137,12 @@ Use `pnpm build:errors <log>` to inspect failures and
 `--gen-only` and separate platform probes provide graph diagnostics only.
 Linux and macOS engine builds use the corresponding CI workflows.
 
+`pnpm build:wasm` builds the WebAssembly engine into `out/ShotWasm` with the
+Emscripten SDK in `third_party/emsdk`, in a toolchain of its own; it does not
+touch `out/Shot`. One thread and no system fonts or network there: read
+[the WebAssembly engine](apps/docs/wasm.md) before changing how the engine
+waits, collects or loads.
+
 ## Verification
 
 Choose checks for the changed behaviour and report exactly what ran.
@@ -143,6 +155,7 @@ check; they do not require an engine rebuild.
 | TypeScript package | `pnpm -C apps/typescript build`, `pnpm -C apps/typescript check:types`; native/API changes also need the relevant engine checks |
 | Benchmark harness | `pnpm -C apps/benchmark check`; use its README for actual measurements |
 | Engine, native binding, ABI or rendering | Build affected targets, then follow `verify-engine` |
+| WebAssembly engine or `apps/wasm` | `pnpm build:wasm`, then `pnpm verify:wasm` and `pnpm verify:wasm-browser`; `--fonts <dir>` on Linux, and `wasm.yml` in CI, compare with the Linux engine |
 | File or dependency removal | Cut skill, including `pnpm missing-inputs out/Shot` and platform checks |
 | Shared demo card | `pnpm demo:sync`, then `pnpm demo:sync --check` |
 

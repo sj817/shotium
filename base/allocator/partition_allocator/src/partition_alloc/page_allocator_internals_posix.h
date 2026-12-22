@@ -12,6 +12,7 @@
 #include <atomic>
 #include <cerrno>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 
 #include "partition_alloc/build_config.h"
@@ -114,6 +115,10 @@ bool TrySetSystemPagesAccessInternal(
     uintptr_t address,
     size_t length,
     PageAccessibilityConfiguration accessibility) {
+#if PA_BUILDFLAG(IS_ASMJS)
+  // Linear memory has no page protection. See AllocPagesWithAlignOffset().
+  return true;
+#endif
 #if PA_BUILDFLAG(ENABLE_THREAD_ISOLATION)
   if (accessibility.thread_isolation.enabled) {
     return 0 == MprotectWithThreadIsolation(reinterpret_cast<void*>(address),
@@ -130,6 +135,9 @@ void SetSystemPagesAccessInternal(
     uintptr_t address,
     size_t length,
     PageAccessibilityConfiguration accessibility) {
+#if PA_BUILDFLAG(IS_ASMJS)
+  return;
+#endif
   int access_flags = GetAccessFlags(accessibility);
   int ret;
 #if PA_BUILDFLAG(ENABLE_THREAD_ISOLATION)
@@ -173,7 +181,12 @@ void SetSystemPagesAccessInternal(
 }
 
 void FreePagesInternal(uintptr_t address, size_t length) {
+#if PA_BUILDFLAG(IS_ASMJS)
+  // The block AllocPagesWithAlignOffset() took from the C heap.
+  free(reinterpret_cast<void*>(address));
+#else
   PA_PCHECK(0 == munmap(reinterpret_cast<void*>(address), length));
+#endif
 }
 
 uintptr_t TrimMappingInternal(uintptr_t base_address,
@@ -242,6 +255,11 @@ void DecommitSystemPagesInternal(
 bool DecommitAndZeroSystemPagesInternal(uintptr_t address,
                                         size_t length,
                                         PageTag page_tag) {
+#if PA_BUILDFLAG(IS_ASMJS)
+  // Nothing to map fresh pages over the range, so clear the ones there.
+  memset(reinterpret_cast<void*>(address), 0, length);
+  return true;
+#endif
   int fd = -1;
 #if PA_BUILDFLAG(IS_APPLE)
   fd = VM_MAKE_TAG(static_cast<int>(page_tag));
@@ -317,6 +335,10 @@ bool TryRecommitSystemPagesInternal(
 }
 
 void DiscardSystemPagesInternal(uintptr_t address, size_t length) {
+#if PA_BUILDFLAG(IS_ASMJS)
+  // Linear memory is never handed back, so there is nothing to discard.
+  return;
+#endif
   void* ptr = reinterpret_cast<void*>(address);
 #if PA_BUILDFLAG(IS_APPLE)
   int ret = madvise(ptr, length, MADV_FREE_REUSABLE);

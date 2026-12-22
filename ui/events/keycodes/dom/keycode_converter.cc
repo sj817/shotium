@@ -37,7 +37,7 @@ namespace {
 #elif BUILDFLAG(IS_ANDROID)
 #define DOM_CODE(usb, evdev, xkb, win, mac, code, id) \
   { usb, evdev, code }
-#elif BUILDFLAG(IS_FUCHSIA)
+#elif BUILDFLAG(IS_FUCHSIA) || BUILDFLAG(IS_ASMJS)
 #define DOM_CODE(usb, evdev, xkb, win, mac, code, id) \
   { usb, usb, code }
 #else

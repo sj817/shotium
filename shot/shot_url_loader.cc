@@ -15,6 +15,7 @@
 #include "base/run_loop.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/task/thread_pool.h"
+#include "build/build_config.h"
 #include "mojo/public/cpp/system/data_pipe.h"
 #include "net/base/filename_util.h"
 #include "net/base/net_errors.h"
@@ -33,6 +34,10 @@
 #include "third_party/blink/renderer/platform/wtf/text/wtf_string.h"
 #include "url/gurl.h"
 #include "url/origin.h"
+
+#if BUILDFLAG(IS_ASMJS)
+#include "shot/shot_wasm_resources.h"
+#endif
 
 namespace shot {
 
@@ -289,6 +294,10 @@ void ShotURLLoader::LoadSynchronously(
     return;
   }
   if (IsNetworkScheme(url)) {
+#if BUILDFLAG(IS_ASMJS)
+    // No network there; see shot_wasm_resources.h.
+    FetchResult result = LoadHostResource(url);
+#else
     // A nested run loop, because the caller is blocked on this returning and
     // //net has nowhere else to run. blink asks for a synchronous load only for
     // synchronous XHR and a couple of import paths -- all script-driven, and
@@ -305,6 +314,7 @@ void ShotURLLoader::LoadSynchronously(
                     },
                     &run_loop, &result));
     run_loop.Run();
+#endif
 
     if (result.net_error != net::OK) {
       error =
@@ -338,10 +348,20 @@ void ShotURLLoader::LoadAsynchronously(
   if (IsNetworkScheme(url)) {
     // ShotFetch already answers asynchronously, so unlike the file path there
     // is no need to post: the client cannot be called back before this returns.
+#if BUILDFLAG(IS_ASMJS)
+    // No network there: the host supplied the bytes before the capture, or
+    // the request fails. Answered from a task, as a fetch is, because blink
+    // does not expect the reply inside the call that asked.
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(&ShotURLLoader::OnFetched,
+                                  weak_factory_.GetWeakPtr(), client,
+                                  LoadHostResource(url)));
+#else
     fetch_ = std::make_unique<ShotFetch>();
     fetch_->Start(url, request->headers, InitiatorFor(*request),
                   base::BindOnce(&ShotURLLoader::OnFetched,
                                  weak_factory_.GetWeakPtr(), client));
+#endif
     return;
   }
 

@@ -99,7 +99,8 @@ config("skia_config") {
 
   # `SK_GAMMA_EXPONENT` and `SK_GAMMA_CONTRAST` are settings for text
   # blitting, chosen to approximate the system browser.
-  if (is_linux || is_chromeos) {
+  # shot: WebAssembly draws text as Linux does.
+  if (is_linux || is_chromeos || is_wasm) {
     defines += [
       "SK_GAMMA_EXPONENT=1.2",
       "SK_GAMMA_CONTRAST=0.2",
@@ -992,6 +993,8 @@ skia_source_set("skia_opts") {
     # Conditional and empty body needed to avoid assert() below.
   } else if (current_cpu == "loong64") {
     deps += [ ":skia_opts_lasx" ]
+  } else if (current_cpu == "wasm") {
+    # The portable implementations; no per-CPU translation units.
   } else {
     assert(false, "Unknown cpu target")
   }

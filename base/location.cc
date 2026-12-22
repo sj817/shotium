@@ -95,6 +95,11 @@ void Location::WriteIntoTrace(perfetto::TracedValue context) const {
 
 #if defined(COMPILER_MSVC)
 #define RETURN_ADDRESS() _ReturnAddress()
+#elif BUILDFLAG(IS_ASMJS)
+// WebAssembly has no return address to read. Emscripten answers the builtin
+// by capturing a JavaScript stack trace, and this is evaluated at every
+// FROM_HERE.
+#define RETURN_ADDRESS() nullptr
 #elif defined(COMPILER_GCC)
 #define RETURN_ADDRESS() \
   __builtin_extract_return_addr(__builtin_return_address(0))

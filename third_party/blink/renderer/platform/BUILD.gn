@@ -1165,6 +1165,9 @@ component("platform") {
       "fonts/linux/font_unique_name_lookup_linux.h",
     ]
   }
+  if (is_wasm) {
+    sources += [ "fonts/wasm/font_cache_wasm.cc" ]
+  }
 
   if (is_win) {
     sources += [

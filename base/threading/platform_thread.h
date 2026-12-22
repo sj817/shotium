@@ -67,6 +67,10 @@ class BASE_EXPORT PlatformThreadId {
   using UnderlyingType = zx_koid_t;
 #elif BUILDFLAG(IS_APPLE)
   using UnderlyingType = uint64_t;
+#elif BUILDFLAG(IS_ASMJS)
+  // Emscripten has no kernel thread id. pthread_t is an integer there, and
+  // it is the type Perfetto uses for the same purpose.
+  using UnderlyingType = pthread_t;
 #elif BUILDFLAG(IS_POSIX)
   using UnderlyingType = pid_t;
 #endif

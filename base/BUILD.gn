@@ -93,8 +93,10 @@ assert(!enable_mutex_priority_inheritance ||
        "Do not enable PI mutexes without consulting the security team")
 
 # Prevent //base having to support a toolchain that uses a different
-# llvm/libc++ version.
-assert(!is_wasm, "base must not be built in most wasm toolchains")
+# llvm/libc++ version. Shot's WebAssembly engine is the exception: it is all
+# of Blink, so it needs all of base, built with the Emscripten SDK's own.
+assert(!is_wasm || is_shot_build,
+       "base must not be built in most wasm toolchains")
 
 # This is here instead of in //build because //build is DEPS'd in by a few
 # subprojects that still support MSVC.
@@ -1706,6 +1708,17 @@ component("base") {
       "debug/elf_reader.h",
       "stack_canary_linux.cc",
       "stack_canary_linux.h",
+    ]
+  }
+  if (is_wasm) {
+    # What each platform supplies for itself, for one that is POSIX and none
+    # of the others.
+    sources += [
+      "base_paths_wasm.cc",
+      "process/memory_stubs.cc",
+      "system/sys_info_wasm.cc",
+      "threading/platform_thread_linux_base.cc",
+      "threading/platform_thread_wasm.cc",
     ]
   }
   if (use_partition_alloc) {

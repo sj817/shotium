@@ -4,7 +4,8 @@
 # eight engines the PR's tree does not have yet (usually none -- a change to
 # the TypeScript package, the docs or the scripts keeps the fingerprint
 # and reuses what main built), then contract.yml exercises the TypeScript
-# package against the linux-amd64 engine. A PR that changes the engine
+# package against the linux-amd64 engine and wasm.yml does the same for the
+# WebAssembly package. A PR that changes the engine
 # waits for the build; a PR that does not is done in a few minutes.
 #
 # engine.yml itself does not listen to pull_request: two entry points for
@@ -12,7 +13,7 @@
 #
 # The same file also runs as a batch publisher when the preview job
 # dispatches it: pkg.pr.new accepts one publish per workflow run and at most
-# ~99 MiB in it, and the eight platform packages are 130 MiB, so the packages
+# ~99 MiB in it, and the packages are 140 MiB, so the ones
 # that do not fit into the pull request's own publish are published by runs
 # of their own (scripts/ci/publish-preview.ts). It is this file rather than
 # one of its own because GitHub does not register a workflow_dispatch-only
@@ -86,26 +87,35 @@ jobs:
     with:
       fingerprint: ${{ needs.engine.outputs.fingerprint }}
 
-  # The nine npm packages, installable from this PR: the eight platform
-  # packages assembled from the engines at this fingerprint, and the main
+  # The WebAssembly module for this tree, built and compared with the
+  # engines above unless that has been done. After engine, whose Windows and
+  # Linux builds it is compared with.
+  wasm:
+    needs: engine
+    if: github.event_name == 'pull_request'
+    uses: ./.github/workflows/wasm.yml
+
+  # The ten npm packages, installable from this PR: the eight platform
+  # packages assembled from the engines at this fingerprint, the WebAssembly
+  # package, and the main
   # package with its optionalDependencies pointing at their preview URLs.
   # pkg.pr.new takes one publish per run, so this job publishes the main
   # package with the first batch of platform packages and has the other
   # batches published by dispatched runs of this file (publish-batch below),
-  # then keeps one comment on the PR naming all nine -- pkg.pr.new's own
+  # then keeps one comment on the PR naming all ten -- pkg.pr.new's own
   # comment would name one publish's worth. One smoke install renders the
   # demo card with what was published. Needs the pkg.pr.new GitHub App on
   # the repository; forks cannot use it, so they skip this job.
   preview:
     name: "preview: pkg.pr.new"
-    needs: [engine, contract]
+    needs: [engine, contract, wasm]
     if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
       contents: read
       actions: write        # dispatches publish-batch and reads its artifacts
-      pull-requests: write  # the comment naming the nine packages
+      pull-requests: write  # the comment naming the ten packages
     steps:
       # A full checkout: pkg-pr-new reads the git metadata of the commit.
       - uses: actions/checkout@v7
@@ -117,10 +127,11 @@ jobs:
           version: 9.15.9
       - run: pnpm -C scripts install --frozen-lockfile
 
-      - name: the eight engines at this fingerprint
+      - name: the eight engines and the module for this tree
         env:
           GH_TOKEN: ${{ github.token }}
           FINGERPRINT: ${{ needs.engine.outputs.fingerprint }}
+          WASM: ${{ needs.wasm.outputs.fingerprint }}
         run: |
           command -v 7z >/dev/null || { sudo apt-get update && sudo apt-get install -y p7zip-full; }
           pnpm ci:engine-artifacts download-set --fingerprint "$FINGERPRINT" \
@@ -137,6 +148,8 @@ jobs:
             pnpm package:platform --from-archive "dist/node/$plat/shotium-node-$plat.7z" \
               --os "$os" --arch "$cpu" "${libc_args[@]}" --dest dist/npm
           done
+          pnpm ci:engine-artifacts download --name "wasm-$WASM" --dir apps/wasm/dist
+          pnpm package:wasm --dest dist/npm
           ls dist/npm
 
       - name: build the main package
@@ -148,7 +161,7 @@ jobs:
       # The tarballs, measured and cut into batches under the size one publish
       # can carry. Batch 0 stays here; the others go to dispatched runs as an
       # artifact of this run, named so the child can find it.
-      - name: pack the platform packages
+      - name: pack the packages
         id: pack
         run: pnpm ci:publish-preview pack --sha "${{ github.event.pull_request.head.sha }}"
       - name: the batches for the dispatched runs
@@ -202,6 +215,11 @@ jobs:
               console.log(`preview renders: ${image.length} bytes`);
             });
           ' "$GITHUB_WORKSPACE/apps/demo-card/card.html"
+
+      - name: install the WebAssembly preview and render once
+        run: |
+          url=$(node -p 'require("./dist/preview.json").packages.find((p) => p.name === "@pixel.js/shotium-wasm").url')
+          pnpm verify:wasm-package "$url"
 
   # One batch of platform packages, published from the artifact the preview
   # job of the dispatching run uploaded, with the URLs reported back as an

@@ -12,6 +12,7 @@
 | [upstream-sync.md](upstream-sync.md) | 上游 Chromium 同步指南：基线版本记录、分歧点设计原理、基于语义的重放流程以及同步后的完整性验证 |
 | [upstream-sync-tool.md](upstream-sync-tool.md) | `pnpm upstream:sync` 定制化三方合并工具的设计与操作说明 |
 | [performance.md](performance.md) | 基准性能对比测试方法论：测量环境控制、采样收敛条件与判定准则 |
+| [wasm.md](wasm.md)（英文） | WebAssembly 引擎：工具链与构建方式、单线程和 Emscripten libc 给引擎带来的改动、只有这个构建会读的文件 |
 
 这里只保留描述当前代码树的文档。每项改动的理由和实测数据写在它的提交信息和 PR 里；一次性的工作记录（裁剪流水账、审计、同步验收记录）已删除，需要时查 `git log`。
 

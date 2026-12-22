@@ -1,4 +1,4 @@
-// Publish the nine npm packages of a pull request to pkg.pr.new.
+// Publish the ten npm packages of a pull request to pkg.pr.new.
 //
 // why: pkg.pr.new takes one `publish` per workflow run. The GitHub App
 // registers a key for every run attempt when the run is requested, the CLI
@@ -7,8 +7,8 @@
 // A second publish from the same run answers "There is no workflow defined".
 // A publish is also one HTTP request of at most ~99 MiB: above that the CLI
 // switches to multipart uploads, which the service only accepts from
-// repositories on its whitelist. The eight platform packages together are
-// 130 MiB, so no single run can publish them all.
+// repositories on its whitelist. The eight platform packages and the
+// WebAssembly one together are 140 MiB, so no single run can publish them all.
 //
 // So the overflow is published by other runs. `pack` measures the packages
 // and cuts them into batches under MAX_BATCH_SIZE; `publish`, in the pull
@@ -23,7 +23,7 @@
 // The comment on the pull request is written here too, not by pkg-pr-new:
 // its comment lists the packages of one publish, which would be the main
 // package and batch 0. Every publish runs with --comment=off and `publish`
-// keeps one comment, found again by a marker, that names all nine.
+// keeps one comment, found again by a marker, that names all ten.
 //
 //   pnpm ci:publish-preview pack --sha <head sha>            # dist/preview/packed
 //   pnpm ci:publish-preview publish --branch <head branch> --pr <number>
@@ -54,6 +54,9 @@ const PREVIEW_URL_PREFIX = 'https://pkg.pr.new/';
 /** Marks the comment `publish` maintains, so the next push edits it instead of adding another. */
 export const COMMENT_MARKER = '<!-- shotium preview -->';
 const PLATFORM_PREFIX = `${MAIN_PACKAGE}-`;
+// No platform and nobody's dependency: the main package does not list it, so
+// it is expected here by name. It is batched and published like the others.
+const WASM_PACKAGE = `${MAIN_PACKAGE}-wasm`;
 const NPM_DIR = path.join(root, 'dist', 'npm');
 const PREVIEW_DIR = path.join(root, 'dist', 'preview');
 const PACKED_DIR = path.join(PREVIEW_DIR, 'packed');
@@ -231,20 +234,21 @@ async function readPacked(dir: string): Promise<PackedPreview> {
   return readJson<PackedPreview>(path.join(dir, BATCHES_FILE));
 }
 
-async function packageNamesFromMain(): Promise<Set<string>> {
+async function expectedPackageNames(): Promise<Set<string>> {
   const manifest = await readJson<PackageJson>(MAIN_PACKAGE_JSON);
-  return new Set(Object.keys(manifest.optionalDependencies ?? {}).filter(name => name.startsWith(PLATFORM_PREFIX)));
+  const platforms = Object.keys(manifest.optionalDependencies ?? {}).filter(name => name.startsWith(PLATFORM_PREFIX));
+  return new Set([...platforms, WASM_PACKAGE]);
 }
 
-async function collectPlatformPackages(): Promise<PreviewPackage[]> {
-  const expected = await packageNamesFromMain();
+async function collectPackages(): Promise<PreviewPackage[]> {
+  const expected = await expectedPackageNames();
   const entries = await readdir(NPM_DIR, {withFileTypes: true});
   const packages: PreviewPackage[] = [];
   for (const entry of entries) {
     if (!entry.isDirectory()) continue;
     const manifest = await readJson<PackageJson>(path.join(NPM_DIR, entry.name, 'package.json'));
     if (manifest.name.startsWith(PLATFORM_PREFIX)) {
-      if (packages.some(pkg => pkg.name === manifest.name)) throw new Error(`duplicate platform package name: ${manifest.name}`);
+      if (packages.some(pkg => pkg.name === manifest.name)) throw new Error(`duplicate package name: ${manifest.name}`);
       packages.push({name: manifest.name, directory: entry.name, tarball: '', packedSize: 0});
     }
   }
@@ -252,9 +256,9 @@ async function collectPlatformPackages(): Promise<PreviewPackage[]> {
   const missing = [...expected].filter(name => !actual.has(name));
   const extra = [...actual].filter(name => !expected.has(name));
   if (missing.length || extra.length) {
-    throw new Error(`platform package set mismatch; missing: ${missing.join(', ') || 'none'}; extra: ${extra.join(', ') || 'none'}`);
+    throw new Error(`package set mismatch; missing: ${missing.join(', ') || 'none'}; extra: ${extra.join(', ') || 'none'}`);
   }
-  if (!packages.length) throw new Error('no platform packages found in dist/npm');
+  if (!packages.length) throw new Error('no packages found in dist/npm');
   return packages.sort((a, b) => a.name.localeCompare(b.name));
 }
 
@@ -279,7 +283,7 @@ async function packPackages(packages: PreviewPackage[], version: string): Promis
 // npm manifest with zod-package-json 2, whose `libc` is a string, and the
 // Linux packages carry npm's `libc: ["glibc"]` array (scripts/package/
 // platform.ts). The server has no such rule -- its query-registry predates
-// the field -- and serves the compact form for all nine, so the comment
+// the field -- and serves the compact form for them, so the comment
 // checks for it itself (compactUrls) rather than trusting this report.
 async function pkgPrNew(args: string[]): Promise<void> {
   await execa('pnpm', ['-C', 'scripts', 'exec', 'pkg-pr-new', 'publish',
@@ -313,7 +317,7 @@ async function pack(sha: string): Promise<void> {
   const version = previewVersion(sha);
   await rm(PREVIEW_DIR, {recursive: true, force: true});
   await mkdir(PACKED_DIR, {recursive: true});
-  const packages = await collectPlatformPackages();
+  const packages = await collectPackages();
   await packPackages(packages, version);
   console.log(`Preview packages, ${version}:`);
   for (const pkg of packages) console.log(`  ${pkg.name.padEnd(42)} ${formatMiB(pkg.packedSize)}`);
@@ -457,7 +461,7 @@ async function child(batch: number, incoming: string): Promise<void> {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === import.meta.filename) {
   const cli = cac('pnpm ci:publish-preview');
-  cli.command('pack', 'measure the platform packages in dist/npm and cut them into publish batches')
+  cli.command('pack', 'measure the packages in dist/npm and cut them into publish batches')
     .option('--sha <sha>', 'the pull request head commit; the packages get version 0.0.0-preview-<sha7>')
     .action(async (options: {sha?: string}) => {
       if (!options.sha) throw new Error('--sha is required');

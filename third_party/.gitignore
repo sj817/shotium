@@ -49,6 +49,7 @@
 /disarm/src
 /edk2
 /elfutils/src
+/emsdk/
 /espresso/lib/
 /eyesfree/src
 /fast_float/src

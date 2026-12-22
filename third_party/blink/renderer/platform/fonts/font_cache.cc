@@ -86,7 +86,7 @@ const char kMonoEmojiLocale[] = "und-Zsym";
 extern const char kNotoColorEmojiCompat[] = "Noto Color Emoji Compat";
 #endif
 
-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
+#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_ASMJS)
 float FontCache::device_scale_factor_ = 1.0;
 #endif
 
@@ -141,7 +141,10 @@ const FontPlatformData* FontCache::SystemFontPlatformData(
     const FontDescription& font_description) {
   const AtomicString& family = FontCache::SystemFontFamily();
 #if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_FUCHSIA) || \
-    BUILDFLAG(IS_IOS)
+    BUILDFLAG(IS_IOS) || BUILDFLAG(IS_ASMJS)
+  // In WebAssembly nothing names a system font, and an empty name would reach
+  // the host font manager as "any family": the first font added, ahead of the
+  // rest of the declared stack.
   if (family.empty() || family == font_family_names::kSystemUi)
     return nullptr;
 #else
@@ -192,6 +195,11 @@ const SimpleFontData* FontCache::GetFontData(
 const SimpleFontData* FontCache::FontDataFromFontPlatformData(
     const FontPlatformData* platform_data,
     bool subpixel_ascent_descent) {
+#if BUILDFLAG(IS_ASMJS)
+  if (typeface_used_ && platform_data && platform_data->Typeface()) {
+    typeface_used_(platform_data->Typeface()->uniqueID());
+  }
+#endif
   return font_data_cache_.Get(platform_data, subpixel_ascent_descent);
 }
 

@@ -30,11 +30,19 @@ unknown synthesized arguments.
 
 
 def filter_clang_args(clangargs):
+    # emcc maps -msse* and -mavx* onto WebAssembly SIMD; clang itself rejects
+    # them for a wasm target.
+    wasm = any(arg.startswith('--target=wasm') for arg in clangargs)
 
     def do_filter(args):
         i = 0
         while i < len(args):
             arg = args[i]
+
+            if wasm and (arg.startswith('-msse') or arg.startswith('-mssse')
+                         or arg.startswith('-mavx')):
+                i += 1
+                continue
 
             # Intercept plugin arguments:
             # -Xclang -add-plugin -Xclang <plugin_name>

@@ -45,6 +45,7 @@ third_party/rust/target/
 # a second copy of every source file that only agrees with the first one until
 # someone forgets to rebuild.
 /apps/typescript/dist
+/apps/wasm/dist
 
 # The node addon is built against a shot library rather than by `npm install`,
 # and ships inside the platform package for its architecture. Both are

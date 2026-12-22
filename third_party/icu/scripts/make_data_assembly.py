@@ -78,6 +78,10 @@ parser.add_option("--win32",
 parser.add_option("--win64",
                   help="generate assembly file for 64bit Windows (default: False)",
                   action="store_true", default=False)
+parser.add_option("--wasm",
+                  help="generate a C array for WebAssembly, whose assembler "
+                       "has no .long directive (default: False)",
+                  action="store_true", default=False)
 parser.set_usage("""make_data_assembly  icu_data [assembly_file] [--mac] [--win] [--win-on-linux]
     icu_data: ICU data file to generate assembly from.
     assembly_file: Output file converted from icu_data file.""")
@@ -134,6 +138,13 @@ elif options.win64:
                "\t.section .rdata\n"
                "\t.balign 16\n"
                "icudt%s_dat:\n" % tuple([version_number] * 2))
+elif options.wasm:
+  output.write("#include <stdint.h>\n"
+               "#ifdef U_HIDE_DATA_SYMBOL\n"
+               "__attribute__((visibility(\"hidden\")))\n"
+               "#endif\n"
+               "__attribute__((aligned(16))) const uint32_t icudt%s_dat[] = {" %
+               version_number)
 else:
   output.write(".globl icudt%s_dat\n"
                "\t.section .note.GNU-stack,\"\",%%progbits\n"
@@ -162,10 +173,12 @@ for i in range(len(split)):
     value = '0x' + split[i]
 
   if (i % 32 == 0):
-    output.write("\n.long ")
-  else:
+    output.write("\n" if options.wasm else "\n.long ")
+  elif not options.wasm:
     output.write(",")
   output.write(value)
+  if options.wasm:
+    output.write(",")
 
-output.write("\n")
+output.write("\n};\n" if options.wasm else "\n")
 output.close()

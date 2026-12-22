@@ -9,6 +9,7 @@
 #include "base/functional/callback.h"
 #include "base/no_destructor.h"
 #include "base/notreached.h"
+#include "build/build_config.h"
 #include "third_party/blink/renderer/platform/bindings/script_forbidden_scope.h"
 #include "third_party/blink/renderer/platform/bindings/script_wrappable.h"
 #include "third_party/blink/renderer/platform/bindings/active_script_wrappable_manager.h"
@@ -18,6 +19,10 @@
 #include "cppgc/heap-state.h"
 #include "cppgc/platform.h"
 #include "v8/include/cppgc/heap-consistency.h"
+
+#if BUILDFLAG(IS_ASMJS)
+#include "third_party/blink/renderer/platform/heap/wasm_heap_platform.h"
+#endif
 
 namespace blink {
 
@@ -45,8 +50,13 @@ namespace {
 // that, with atomic marking and sweeping, never received a single task.
 std::shared_ptr<cppgc::Platform>& ProcessPlatform() {
   static base::NoDestructor<std::shared_ptr<cppgc::Platform>> platform([] {
+#if BUILDFLAG(IS_ASMJS)
+    // No thread to give the default platform's pool; see the header.
+    auto default_platform = CreateWasmHeapPlatform();
+#else
     auto default_platform =
         std::make_shared<cppgc::DefaultPlatform>(/*thread_pool_size=*/1);
+#endif
     // Standalone cppgc requires this before anything else it owns is used. It
     // builds the process-wide GCInfoTable -- the table every
     // MakeGarbageCollected<T> looks T up in to get its trace and finalize
@@ -68,6 +78,14 @@ cppgc::Heap::HeapOptions HeapOptions(
   options.custom_spaces = CustomSpaces::CreateCustomSpaces();
   options.marking_support = cppgc::Heap::MarkingType::kAtomic;
   options.sweeping_support = cppgc::Heap::SweepingType::kAtomic;
+#if BUILDFLAG(IS_ASMJS)
+  // WebAssembly keeps locals outside linear memory, where a scan of the stack
+  // cannot find them. With this the heap never starts a collection from an
+  // allocation: one happens only where the embedder asks for it, at a point
+  // where it knows no frame holds a pointer.
+  options.stack_support =
+      cppgc::Heap::StackSupport::kNoConservativeStackScan;
+#endif
   options.stack_start_marker = std::move(stack_start_marker);
   return options;
 }

@@ -122,6 +122,10 @@ path. Add it with -I<path> to the command line
 # define V8_OS_POSIX 1
 # define V8_OS_STRING "cygwin"
 
+#elif defined(__EMSCRIPTEN__) && defined(CPPGC_IS_STANDALONE)
+# define V8_OS_POSIX 1
+# define V8_OS_STRING "emscripten"
+
 #elif defined(__linux__)
 # define V8_OS_LINUX 1
 # define V8_OS_POSIX 1
@@ -906,6 +910,9 @@ V8 shared library set USING_V8_SHARED.
 #elif defined(__s390x__)
 #define V8_HOST_ARCH_S390X 1
 #define V8_HOST_ARCH_64_BIT 1
+#elif defined(__wasm32__) && defined(__EMSCRIPTEN__) && defined(CPPGC_IS_STANDALONE)
+#define V8_HOST_ARCH_WASM32 1
+#define V8_HOST_ARCH_32_BIT 1
 #elif defined(__riscv) || defined(__riscv__)
 #if __riscv_xlen == 64
 #define V8_HOST_ARCH_RISCV64 1
@@ -946,6 +953,8 @@ V8 shared library set USING_V8_SHARED.
 #define V8_TARGET_ARCH_PPC64 1
 #elif defined(__s390x__)
 #define V8_TARGET_ARCH_S390X 1
+#elif V8_HOST_ARCH_WASM32
+#define V8_TARGET_ARCH_WASM32 1
 #elif defined(__riscv) || defined(__riscv__)
 #if __riscv_xlen == 64
 #define V8_TARGET_ARCH_RISCV64 1
@@ -958,7 +967,7 @@ V8 shared library set USING_V8_SHARED.
 #endif
 
 // Determine architecture pointer size.
-#if V8_TARGET_ARCH_IA32
+#if V8_TARGET_ARCH_IA32 || V8_TARGET_ARCH_WASM32
 #define V8_TARGET_ARCH_32_BIT 1
 #elif V8_TARGET_ARCH_X64
 #if !V8_TARGET_ARCH_32_BIT && !V8_TARGET_ARCH_64_BIT

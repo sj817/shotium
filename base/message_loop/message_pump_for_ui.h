@@ -24,6 +24,8 @@
 #include "base/message_loop/message_pump_epoll.h"
 #elif BUILDFLAG(IS_FUCHSIA)
 #include "base/message_loop/message_pump_fuchsia.h"
+#elif BUILDFLAG(IS_ASMJS)
+#include "base/message_loop/message_pump_default.h"
 #endif
 
 namespace base {
@@ -47,6 +49,10 @@ using MessagePumpForUI = MessagePumpGlib;
 using MessagePumpForUI = MessagePumpEpoll;
 #elif BUILDFLAG(IS_FUCHSIA)
 using MessagePumpForUI = MessagePumpFuchsia;
+#elif BUILDFLAG(IS_ASMJS)
+// No windowing system to pump. The default pump keeps the type complete for
+// the code that names it.
+using MessagePumpForUI = MessagePumpDefault;
 #else
 #error Platform does not define MessagePumpForUI
 #endif

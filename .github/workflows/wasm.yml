@@ -1,0 +1,388 @@
+name: wasm
+
+# Builds the WebAssembly engine and holds it to the Linux engine's pixels.
+#
+#   resolve         what exists for this tree: the module
+#                   (wasm-<wasm fingerprint>), and evidence that it was
+#                   compared (wasm-evidence-<wasm>-<engine>-<wasm-checks>)
+#   build           pnpm build:wasm on Linux, from the build directory the
+#                   last run saved; skipped when the module exists
+#   parity-linux    pnpm verify:wasm against the Linux engine, both given
+#                   one directory of fonts and nothing else
+#   gate            one status for the callers; uploads the evidence
+#
+# The comparison is page for page and exact: every page in shot/testdata/demos,
+# both Bilibili articles, a text sample, the capture options and tiles
+# (scripts/verify/wasm.ts, apps/docs/wasm.md). The job then runs the package in
+# the runner's browsers, whose images must be the bytes Node makes. It is
+# skipped when the evidence exists.
+#
+# The module has a fingerprint of its own (scripts/ci/fingerprint.ts): a
+# change only the native engines read does not build it again, and one only it
+# reads does not build them. The comparison is made again when either side, the
+# package or the scripts that compare changed, so the evidence names all three.
+#
+# preview.yml and publish.yml call this after engine.yml, whose Linux engine
+# it downloads. It does not call engine.yml itself: under those
+# callers that would be a fifth level of reusable workflows, and engine.yml
+# already stands at GitHub's four. A dispatch by hand therefore needs that
+# engine to exist at the fingerprint.
+
+on:
+  workflow_dispatch:
+  workflow_call:
+    outputs:
+      fingerprint:
+        description: the fingerprint the module is stored under, wasm-<fingerprint>
+        value: ${{ jobs.resolve.outputs.fingerprint }}
+
+concurrency:
+  group: wasm-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: write   # the build job prunes the build directories it supersedes
+
+env:
+  EMSDK_VERSION: 7.0.5
+
+jobs:
+  resolve:
+    name: "resolve: shotium-wasm"
+    runs-on: ubuntu-latest
+    outputs:
+      fingerprint: ${{ steps.exists.outputs.fingerprint }}
+      engine: ${{ steps.exists.outputs.engine }}
+      evidence: ${{ steps.exists.outputs.evidence }}
+      built: ${{ steps.exists.outputs.built }}
+      verified: ${{ steps.exists.outputs.verified }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: |
+            package.json
+            scripts
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 9.15.9
+      - run: pnpm -C scripts install --frozen-lockfile
+      - id: exists
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # Evidence counts only beside the module it is about: a module that
+        # expired is built again, and then compared again.
+        run: |
+          fingerprint=$(pnpm --silent ci:fingerprint --scope wasm)
+          engine=$(pnpm --silent ci:fingerprint)
+          evidence="wasm-evidence-$fingerprint-$engine-$(pnpm --silent ci:fingerprint --scope wasm-checks)"
+          built=false
+          verified=false
+          if pnpm ci:engine-artifacts find --name "wasm-$fingerprint"; then
+            built=true
+            if pnpm ci:engine-artifacts find --name "$evidence"; then verified=true; fi
+          fi
+          echo "built=$built verified=$verified"
+          {
+            echo "fingerprint=$fingerprint"
+            echo "engine=$engine"
+            echo "evidence=$evidence"
+            echo "built=$built"
+            echo "verified=$verified"
+          } >> "$GITHUB_OUTPUT"
+
+  build:
+    name: "build: shotium-wasm"
+    needs: resolve
+    if: needs.resolve.outputs.built != 'true'
+    runs-on: ubuntu-24.04
+    # A cold build took 28 minutes on four cores. The limits are for a runner
+    # that stalls: ninja is stopped well inside GitHub's six hours and the
+    # build directory is saved whatever happened, so the next run carries on
+    # from it.
+    timeout-minutes: 350
+    steps:
+      - name: free up disk
+        run: |
+          df -h /
+          free_gb=$(df -BG --output=avail / | tail -1 | tr -dc '0-9')
+          if [ "${free_gb:-0}" -lt 80 ]; then
+            sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+                        /usr/local/share/boost "$AGENT_TOOLSDIRECTORY" || true
+            sudo apt-get clean
+            df -h /
+          fi
+
+      - name: checkout
+        uses: actions/checkout@v7
+        with:
+          path: src
+          # scripts/ci/stamp-mtimes.ts reads each file's last commit.
+          fetch-depth: 0
+          submodules: false
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 9.15.9
+      - name: repository scripts
+        working-directory: src/scripts
+        run: pnpm install --frozen-lockfile
+
+      - name: depot_tools
+        # As .github/actions/linux-source: a pinned depot_tools fetches its
+        # CIPD python only through ensure_bootstrap.
+        run: |
+          git clone --depth 1 \
+            https://chromium.googlesource.com/chromium/tools/depot_tools.git \
+            "$HOME/depot_tools"
+          "$HOME/depot_tools/ensure_bootstrap"
+          echo "$HOME/depot_tools" >> "$GITHUB_PATH"
+
+      - name: gclient solution
+        # target_os linux: the generators are Linux programs, built against
+        # the sysroot and toolchains DEPS fetches for it.
+        run: |
+          cat > .gclient <<'EOF'
+          solutions = [{
+            "name": "src",
+            "url": "https://github.com/${{ github.repository }}.git",
+            "managed": False,
+            "custom_deps": {},
+            "custom_vars": {"checkout_configuration": "small"},
+          }]
+          target_os = ["linux"]
+          target_cpu = ["x64"]
+          EOF
+
+      - name: restore the downloaded compiler toolchains
+        id: toolchains
+        uses: actions/cache/restore@v6
+        with:
+          # The same key as the Linux engine jobs: one cache for both.
+          path: |
+            src/third_party/llvm-build
+            src/third_party/rust-toolchain
+            .gcs_entries
+          key: toolchains-linux-x64-v1-${{ hashFiles('src/DEPS', 'src/tools/clang/scripts/update.py', 'src/tools/rust/update_rust.py') }}
+
+      - name: gclient sync
+        run: |
+          gclient sync --nohooks --no-history --shallow --verbose
+          gclient runhooks
+          df -h /
+
+      - name: build dependencies
+        working-directory: src
+        run: |
+          sudo ./build/install-build-deps.sh --no-prompt --no-nacl || \
+          sudo ./build/install-build-deps.sh --no-prompt
+
+      - name: restore the Emscripten SDK
+        id: emsdk
+        uses: actions/cache/restore@v6
+        with:
+          path: src/third_party/emsdk
+          key: emsdk-${{ env.EMSDK_VERSION }}-linux-x64-v1
+
+      - name: install the Emscripten SDK
+        if: steps.emsdk.outputs.cache-hit != 'true'
+        working-directory: src
+        run: |
+          git clone --depth 1 https://github.com/emscripten-core/emsdk.git third_party/emsdk
+          third_party/emsdk/emsdk install "$EMSDK_VERSION"
+
+      - name: save the Emscripten SDK
+        if: steps.emsdk.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: src/third_party/emsdk
+          key: ${{ steps.emsdk.outputs.cache-primary-key }}
+
+      - name: find the last build directory
+        id: previous
+        working-directory: src
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: pnpm ci:engine-artifacts find --name build-dir-wasm --output || true
+
+      - name: restore the build directory
+        if: steps.previous.outputs.run_id != ''
+        uses: actions/download-artifact@v8
+        with:
+          name: build-dir-wasm
+          run-id: ${{ steps.previous.outputs.run_id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/build-dir
+
+      - name: unpack the build directory
+        if: steps.previous.outputs.run_id != ''
+        working-directory: src
+        run: |
+          if zstd -d -T0 --long=27 -c "$RUNNER_TEMP/build-dir/build-dir.tar.zst" | tar -xf - && [ -f out/ShotWasm/build.ninja ]; then
+            du -sh out/ShotWasm
+          else
+            echo "::warning::build-dir-wasm from run ${{ steps.previous.outputs.run_id }} is unusable; starting cold"
+            rm -rf out/ShotWasm
+          fi
+          rm -f "$RUNNER_TEMP/build-dir/build-dir.tar.zst"
+
+      - name: make source timestamps content-faithful
+        run: pnpm -C src ci:stamp-mtimes "$GITHUB_WORKSPACE"
+
+      - name: build
+        id: build
+        working-directory: src
+        # 300 minutes, then ninja is stopped and the directory saved below;
+        # timeout signals the whole process group, ninja included.
+        run: timeout -s INT -k 2m 300m pnpm build:wasm --jobs 4 --log out/ShotWasm/build.log
+
+      - name: what failed
+        if: failure() && steps.build.outcome == 'failure'
+        working-directory: src
+        run: pnpm build:errors out/ShotWasm/build.log || true
+
+      - name: pack the build directory
+        if: always() && hashFiles('src/out/ShotWasm/build.ninja') != ''
+        working-directory: src
+        run: |
+          tar -cf - out/ShotWasm | zstd -T0 --long=27 -3 -o "$RUNNER_TEMP/build-dir.tar.zst"
+          ls -l "$RUNNER_TEMP/build-dir.tar.zst"
+
+      - name: save the build directory
+        if: always() && hashFiles('src/out/ShotWasm/build.ninja') != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: build-dir-wasm
+          path: ${{ runner.temp }}/build-dir.tar.zst
+          compression-level: 0
+          retention-days: 90
+          overwrite: true
+
+      - name: drop the build directories this one replaces
+        if: always() && hashFiles('src/out/ShotWasm/build.ninja') != ''
+        working-directory: src
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: pnpm ci:engine-artifacts prune --name build-dir-wasm --keep 3 || true
+
+      - name: upload the module
+        uses: actions/upload-artifact@v7
+        with:
+          name: wasm-${{ needs.resolve.outputs.fingerprint }}
+          path: |
+            src/apps/wasm/dist/shotium.mjs
+            src/apps/wasm/dist/shotium.wasm
+          if-no-files-found: error
+          retention-days: 90
+          overwrite: true
+
+  parity-linux:
+    name: "parity: shotium-wasm against linux-amd64"
+    needs: [resolve, build]
+    # build is skipped when the module exists, which would skip this too.
+    if: ${{ !cancelled() && needs.resolve.outputs.verified == 'false' && (needs.build.result == 'success' || needs.build.result == 'skipped') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 9.15.9
+      - run: pnpm -C scripts install --frozen-lockfile
+
+      - name: the module
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: pnpm ci:engine-artifacts download --name "wasm-${{ needs.resolve.outputs.fingerprint }}" --dir apps/wasm/dist
+
+      - name: the Linux engine at this fingerprint
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pnpm ci:engine-artifacts download --name "engine-linux-amd64-${{ needs.resolve.outputs.engine }}" --dir dist/engine
+          command -v 7z >/dev/null || { sudo apt-get update && sudo apt-get install -y p7zip-full; }
+          7z x dist/engine/shotium-cli-linux-amd64.7z -odist/extract
+          mkdir -p out/Shot
+          cp -r dist/extract/shotium-cli-linux-amd64/* out/Shot/
+          chmod +x out/Shot/shotium
+          cat dist/engine/provenance.json
+
+      - name: one directory of fonts for both engines
+        # Chrome's generic families name Times New Roman, Arial and Courier
+        # New, so the Microsoft core fonts are what both sides resolve them
+        # to by name; Noto CJK and Noto Color Emoji cover what they do not.
+        # Copied under the names verify:wasm orders them by.
+        run: |
+          echo ttf-mscorefonts-installer msttcorefonts/accepted-mscorefonts-eula select true | sudo debconf-set-selections
+          sudo apt-get update
+          sudo apt-get install -y ttf-mscorefonts-installer fonts-noto-cjk fonts-noto-color-emoji
+          fonts="$RUNNER_TEMP/fonts"
+          mkdir -p "$fonts"
+          core=/usr/share/fonts/truetype/msttcorefonts
+          cp "$core/Times_New_Roman.ttf" "$fonts/times.ttf"
+          cp "$core/Times_New_Roman_Bold.ttf" "$fonts/timesbd.ttf"
+          cp "$core/Times_New_Roman_Italic.ttf" "$fonts/timesi.ttf"
+          cp "$core/Times_New_Roman_Bold_Italic.ttf" "$fonts/timesbi.ttf"
+          cp "$core/Arial.ttf" "$fonts/arial.ttf"
+          cp "$core/Arial_Bold.ttf" "$fonts/arialbd.ttf"
+          cp "$core/Arial_Italic.ttf" "$fonts/ariali.ttf"
+          cp "$core/Arial_Bold_Italic.ttf" "$fonts/arialbi.ttf"
+          cp "$core/Courier_New.ttf" "$fonts/cour.ttf"
+          cp "$core/Courier_New_Bold.ttf" "$fonts/courbd.ttf"
+          cp "$core/Courier_New_Italic.ttf" "$fonts/couri.ttf"
+          cp "$core/Courier_New_Bold_Italic.ttf" "$fonts/courbi.ttf"
+          cp /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc /usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc "$fonts/"
+          cp /usr/share/fonts/opentype/noto/NotoSerifCJK-Regular.ttc "$fonts/" || true
+          cp /usr/share/fonts/truetype/noto/NotoColorEmoji.ttf "$fonts/"
+          ls -l "$fonts"
+
+      - name: compare
+        run: pnpm verify:wasm --native out/Shot/shotium --fonts "$RUNNER_TEMP/fonts"
+
+      - name: in a browser
+        if: ${{ !cancelled() }}
+        run: |
+          pnpm verify:wasm-browser --browser chrome
+          pnpm verify:wasm-browser --browser firefox
+
+  gate:
+    name: "wasm: ${{ needs.resolve.outputs.fingerprint }}"
+    needs: [resolve, build, parity-linux]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: everything that ran succeeded
+        env:
+          VERIFIED: ${{ needs.resolve.outputs.verified }}
+          RESULTS: resolve=${{ needs.resolve.result }} build=${{ needs.build.result }} linux=${{ needs.parity-linux.result }}
+        # A skipped build is a module that existed. Skipped comparisons are
+        # fine only when there is evidence they were made.
+        run: |
+          echo "verified before this run: $VERIFIED; $RESULTS"
+          for r in $RESULTS; do
+            case "$r" in
+              *=success|build=skipped) ;;
+              linux=skipped) [ "$VERIFIED" = true ] || exit 1 ;;
+              *) exit 1 ;;
+            esac
+          done
+          echo "{\"run_id\": $GITHUB_RUN_ID, \"sha\": \"$GITHUB_SHA\"}" > evidence.json
+
+      - uses: actions/upload-artifact@v7
+        if: needs.resolve.outputs.verified != 'true'
+        with:
+          name: ${{ needs.resolve.outputs.evidence }}
+          path: evidence.json
+          if-no-files-found: error
+          retention-days: 90
+          overwrite: true

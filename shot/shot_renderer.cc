@@ -106,6 +106,14 @@
 #include "v8/include/cppgc/heap-consistency.h"
 #include "v8/include/cppgc/heap-statistics.h"
 
+#if BUILDFLAG(IS_ASMJS)
+#include "shot/shot_wasm_resources.h"
+#include "third_party/blink/public/web/web_css_origin.h"
+#include "third_party/blink/renderer/core/css/parser/css_parser_context.h"
+#include "third_party/blink/renderer/core/css/style_engine.h"
+#include "third_party/blink/renderer/core/css/style_sheet_contents.h"
+#endif
+
 #if BUILDFLAG(IS_WIN)
 #include <windows.h>
 
@@ -493,8 +501,15 @@ void ProvideParkingFile() {
 }
 
 bool ParkImagesEnabled() {
+#if BUILDFLAG(IS_ASMJS)
+  // There the file is Emscripten's in-memory file system: the bytes stay in
+  // the process, copied into a JS array that grows by copying, and the write
+  // a native engine does on a pool thread lands on the only thread.
+  return false;
+#else
   static const bool enabled = EnvInt("SHOT_PARK_IMAGES", 1) != 0;
   return enabled;
+#endif
 }
 
 // Logs where the process's memory is at `stage`, in MB, when SHOT_PROFILE is
@@ -1132,6 +1147,12 @@ void ShotRenderer::TearDown() {
 }
 
 void ShotRenderer::CollectDetachedPages() {
+#if BUILDFLAG(IS_ASMJS)
+  // The collection below scans the stack, and WebAssembly locals are not on
+  // it. The entry point collects instead, once a capture has returned and no
+  // frame is left to hold anything; see shot_wasm.cc.
+  return;
+#else
   blink::ThreadState* thread_state = blink::ThreadState::Current();
   if (!thread_state) {
     return;
@@ -1166,6 +1187,7 @@ void ShotRenderer::CollectDetachedPages() {
               << " used_after_kb=" << (after >> 10)
               << " external_kb=" << (external >> 10);
   }
+#endif  // BUILDFLAG(IS_ASMJS)
 }
 
 void ShotRenderer::TearDownWhenIdle() {
@@ -1375,7 +1397,15 @@ base::expected<void, std::string> ShotRenderer::WaitForLoad(
     // the last time it was measured -- proportional, so a page whose heap is
     // genuinely large pays once, and a page that only churns pays a few
     // milliseconds to stay small.
-    if ((run_lifecycle || (local_progress && rounds % 8 == 0)) && active > 0 &&
+#if BUILDFLAG(IS_ASMJS)
+    // Not in WebAssembly: this loop and its callers hold the document and its
+    // resources in locals, which a collection there cannot see.
+    constexpr bool kCollectWhileLoading = false;
+#else
+    constexpr bool kCollectWhileLoading = true;
+#endif
+    if (kCollectWhileLoading &&
+        (run_lifecycle || (local_progress && rounds % 8 == 0)) && active > 0 &&
         gc_disabled_) {
       blink::ThreadState* thread_state = blink::ThreadState::Current();
       const size_t used =
@@ -2206,6 +2236,20 @@ base::expected<void, std::string> ShotRenderer::RenderDocument(
         std::move(input.body), blink::KURL(input.url),
         blink::AtomicString(blink::String::FromUtf8(input.charset)));
   }
+#if BUILDFLAG(IS_ASMJS)
+  // The host's declared web fonts. A user sheet, so that a document's own
+  // @font-face of the same name wins.
+  if (blink::Document* document = frame_->GetDocument();
+      document && !HostUserStyle().empty()) {
+    auto* sheet = blink::MakeGarbageCollected<blink::StyleSheetContents>(
+        blink::MakeGarbageCollected<blink::CSSParserContext>(
+            *document, blink::KURL(), /*origin_clean=*/true,
+            blink::Referrer()));
+    sheet->ParseString(blink::String::FromUtf8(HostUserStyle()));
+    document->GetStyleEngine().InjectSheet(blink::g_empty_atom, sheet,
+                                           blink::WebCssOrigin::kUser);
+  }
+#endif
 
   if (stats) {
     stats->setup = base::TimeTicks::Now() - setup_started;
@@ -2332,6 +2376,9 @@ base::expected<void, std::string> ShotRenderer::RenderDocument(
     stats->lifecycle = base::TimeTicks::Now() - lifecycle_started;
   }
   LogMemoryStage("lifecycle");
+  if (request.probe) {
+    return base::ok();
+  }
 
   // Where the pixels come from and where they go.
   //

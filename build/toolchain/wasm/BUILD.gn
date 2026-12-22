@@ -2,6 +2,7 @@
 # Use of this source code is governed by a BSD-style license that can be
 # found in the LICENSE file.
 
+import("//build/config/shot_build.gni")
 import("//build/toolchain/gcc_toolchain.gni")
 
 declare_args() {
@@ -9,14 +10,15 @@ declare_args() {
   emscripten_path = "//third_party/emsdk/upstream/emscripten/"
 }
 
-# This WASM toolchain is NOT to be used to build any Chromium code,
-# i.e. tests and samples are currently fine.
-# Usage of this toolchain requires getting explicit approval from
-# build/OWNERS.
+# Upstream reserves this toolchain for tests and samples. Shot builds its
+# WebAssembly engine with it, as a secondary toolchain: the host's default
+# toolchain still builds the generators.
 gcc_toolchain("wasm") {
   _suffix = ""
   if (host_os == "win") {
-    _suffix = ".bat"
+    # The SDK's launchers, not batch files: cmd.exe would run those, and its
+    # 8191-character limit is shorter than Blink's compile commands.
+    _suffix = ".exe"
   }
 
   cc = rebase_path("$emscripten_path/emcc$_suffix")
@@ -46,10 +48,29 @@ gcc_toolchain("wasm") {
     # shipped with emsdk.
     use_custom_libcxx = false
     use_custom_libcxx_for_host = false
+
+    if (is_shot_build) {
+      # Blink's theme and resource paths outside Apple and Android are the
+      # Aura ones. Ozone stays off: it exists to reach a display server.
+      use_aura = true
+
+      # The warning set is tuned for the tree's own clang. The SDK's is a
+      # different build of it and reports warnings that one does not have.
+      treat_warnings_as_errors = false
+    }
   }
-  executable_extension = ".html"
-  link_outputs = [
-    "{{output_dir}}/{{target_output_name}}.wasm",
-    "{{output_dir}}/{{target_output_name}}.wasm.debug.wasm",
-  ]
+
+  if (is_shot_build) {
+    # An ES module for a Worker or Node, with no HTML shell. Shot builds
+    # without symbols, so no separate DWARF file is written either; listing
+    # one would make ninja relink on every invocation.
+    executable_extension = ".mjs"
+    link_outputs = [ "{{output_dir}}/{{target_output_name}}.wasm" ]
+  } else {
+    executable_extension = ".html"
+    link_outputs = [
+      "{{output_dir}}/{{target_output_name}}.wasm",
+      "{{output_dir}}/{{target_output_name}}.wasm.debug.wasm",
+    ]
+  }
 }

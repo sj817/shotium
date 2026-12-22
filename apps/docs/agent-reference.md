@@ -62,7 +62,9 @@ CLI / --serve / C ABI / Node addon
   move directly to the next face if the current face has no substitution
   tables. Preserve the fallback order, variation selectors and final attempt.
   Skia selects CPU routines at startup. Its vector raster pipeline must match
-  the original rounding and reciprocal behaviour, including for blend modes.
+  the original rounding and reciprocal behaviour, including for blend modes;
+  WebAssembly compiles the SSE2 routines onto wasm SIMD, so they must keep
+  matching there too.
   Test colour gradients, transforms and transparent edges when changing it.
   Workers that need the same large mipmap share its construction. The
   lock covers the shared cache lookup and construction after lazy pixel
@@ -390,6 +392,15 @@ build loop. Read the affected workflow and source action for CI changes.
   manual rebuild for what the fingerprint cannot see (a runner image, a
   toolchain the image supplies). The `resolve` job summary names the run
   each platform's engine comes from.
+- [wasm.yml](../../.github/workflows/wasm.yml) builds the WebAssembly
+  engine with its own `build-dir-wasm` and compares it page by page with
+  the Linux engine of the same tree (apps/docs/wasm.md).
+  `preview.yml` and `publish.yml` call it after `engine.yml`; it cannot call
+  that itself, which already uses all four levels of reusable workflows.
+  The module has its own fingerprint (`pnpm ci:fingerprint --scope wasm`):
+  files only it reads (`WASM_ONLY`) build no native engine, and the native
+  delivery builds no module. It reuses `wasm-<fp>` and skips the comparison
+  when evidence names the same module, engines, package and check scripts.
 - `engine-<os>.yml` read every input as `inputs.*`; under `workflow_call`
   `github.event.inputs` is the caller's event and would skip every
   conditional step. The build directory is restored from the artifact
@@ -416,20 +427,21 @@ build loop. Read the affected workflow and source action for CI changes.
   engine. A package-only PR meets a real engine in minutes; `engine.yml`
   does not listen to `pull_request` itself. Its `preview` job then
   assembles the eight platform packages from the node archives
-  (`pnpm package:platform --from-archive`) and publishes them with the
+  (`pnpm package:platform --from-archive`) and the WebAssembly package
+  (`pnpm package:wasm`) and publishes them with the
   main package to pkg.pr.new (the pkg.pr.new GitHub App must be
   installed on the repository), then installs the main package from its
   preview URL in a clean directory to render `apps/demo-card/card.html`
   as the smoke test. pkg.pr.new takes
   one publish per workflow run (the server deletes the run's key after the
-  first) of at most ~99 MiB, and the eight platform packages are 130 MiB,
+  first) of at most ~99 MiB, and the packages are 140 MiB,
   so `scripts/ci/publish-preview.ts` cuts them into batches: batch 0 goes
   with the main package in the pull request's own publish, and each other
   batch is published by a `workflow_dispatch` run of `preview.yml` itself
   (its `publish-batch` job), fed by an artifact of the packed tarballs and
   reporting its URLs back as an artifact, which the `preview` job waits for
   and writes into the main package's `optionalDependencies` before its own
-  publish. The PR comment naming all nine packages is the script's, kept
+  publish. The PR comment naming all ten packages is the script's, kept
   as one comment per PR by a marker and rewritten on every push; every
   publish runs with `--comment=off`, since pkg.pr.new's comment would name
   one publish's packages. Nothing in a batch run is for hands. Pull
@@ -441,7 +453,9 @@ build loop. Read the affected workflow and source action for CI changes.
   stretch never lets them expire. An expired engine costs one build of
   that platform at the next push or release, so this is a convenience;
   GitHub pauses schedules after 60 days without repository activity, and
-  a dispatch does the same job.
+  a dispatch does the same job. After a change to the fingerprint's rules,
+  dispatch it with `carry=<old fingerprint>` to keep the engines built from
+  the same sources instead of building all eight again.
 - [checks.yml](../../.github/workflows/checks.yml) runs package/harness/tooling
   checks without an engine, including packaging tests and actual example
   compression/extraction, and the fingerprint/artifact tests on every
@@ -478,7 +492,7 @@ build loop. Read the affected workflow and source action for CI changes.
   newer, only the SSE implementation receives the SSE4.1 compiler flag.
   Older CMake versions use the scalar build. Windows builds optimise the
   libheif container parser for size independently of the decoder.
-- SemVer prereleases publish all ten npm packages to `next` and create a
+- SemVer prereleases publish all eleven npm packages to `next` and create a
   GitHub prerelease. Release benchmarks run for stable versions.
 - `pnpm package:cli` and `pnpm package:c-abi` stage separate empty directories;
   `--check` validates the exact file set of an extracted delivery.

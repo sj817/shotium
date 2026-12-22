@@ -148,7 +148,7 @@ class PLATFORM_EXPORT FontCache final {
 
   static void MaybePreloadSystemFonts();
 
-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
+#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_ASMJS)
   // These are needed for calling QueryRenderStyleForStrike, since
   // gfx::GetFontRenderParams makes distinctions based on DSF.
   static float DeviceScaleFactor() { return device_scale_factor_; }
@@ -168,6 +168,16 @@ class PLATFORM_EXPORT FontCache final {
 
 #if !BUILDFLAG(IS_MAC)
   static void SetSystemFontFamily(const AtomicString&);
+#endif
+
+#if BUILDFLAG(IS_ASMJS)
+  // Told each typeface text is about to be drawn or measured with, as opposed
+  // to one a search passed over: how a WebAssembly host learns which of the
+  // fonts it declared a document needs.
+  using TypefaceUsedCallback = void (*)(SkTypefaceID);
+  static void SetTypefaceUsedCallback(TypefaceUsedCallback callback) {
+    typeface_used_ = callback;
+  }
 #endif
 
 #if BUILDFLAG(IS_WIN)
@@ -301,6 +311,10 @@ class PLATFORM_EXPORT FontCache final {
   const SimpleFontData* FallbackOnStandardFontStyle(const FontDescription&,
                                                     UChar32);
 
+#if BUILDFLAG(IS_ASMJS)
+  static inline TypefaceUsedCallback typeface_used_ = nullptr;
+#endif
+
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_ANDROID)
   static WebFontPrewarmer* prewarmer_;
 #endif
@@ -317,7 +331,7 @@ class PLATFORM_EXPORT FontCache final {
   static int32_t status_font_height_;
 #endif  // BUILDFLAG(IS_WIN)
 
-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
+#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_ASMJS)
   static float device_scale_factor_;
 #endif
 

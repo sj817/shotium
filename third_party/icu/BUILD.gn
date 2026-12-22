@@ -564,6 +564,11 @@ if (icu_use_data_file) {
   }
 } else {
   data_assembly = "$target_gen_dir/${data_bundle_prefix}_dat.S"
+  if (is_wasm) {
+    # The WebAssembly assembler has no .long directive, so the same words are
+    # written as a C array.
+    data_assembly = "$target_gen_dir/${data_bundle_prefix}_dat.c"
+  }
 
   inline_data_assembly = "$target_gen_dir/${data_bundle_prefix}_dat.cc"
   action("make_data_assembly") {
@@ -589,6 +594,8 @@ if (icu_use_data_file) {
     }
     if (is_mac || is_ios) {
       args += [ "--mac" ]
+    } else if (is_wasm) {
+      args += [ "--wasm" ]
     } else if (is_win) {
       if (target_cpu == "arm64" || target_cpu == "x64") {
         args += [ "--win64" ]

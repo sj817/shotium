@@ -835,6 +835,8 @@ void OS::DebugBreak() {
   asm("ebreak");
 #elif V8_HOST_ARCH_RISCV32
   asm("ebreak");
+#elif V8_HOST_ARCH_WASM32
+  __builtin_trap();
 #else
 #error Unsupported host architecture.
 #endif
@@ -927,7 +929,7 @@ int OS::GetCurrentThreadIdInternal() {
   return static_cast<int>(thread_self());
 #elif V8_OS_FUCHSIA
   return static_cast<int>(zx_thread_self());
-#elif V8_OS_SOLARIS
+#elif V8_OS_SOLARIS || V8_HOST_ARCH_WASM32
   return static_cast<int>(pthread_self());
 #elif V8_OS_ZOS
   return __tcbtid();

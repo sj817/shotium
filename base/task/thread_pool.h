@@ -234,6 +234,15 @@ class BASE_EXPORT ThreadPool {
   static scoped_refptr<SequencedTaskRunner>
   CreateSequencedTaskRunnerForResource(const TaskTraits& traits,
                                        const base::FilePath& path);
+
+#if BUILDFLAG(IS_ASMJS)
+  // A WebAssembly instance has one thread and so no workers. Every task
+  // posted through this class, and through the runners it creates, goes to
+  // `runner` in posting order; tasks posted before there is one wait for it.
+  // No ThreadPoolInstance is created. Pass null before `runner`'s thread goes.
+  static void SetSingleThreadRunner(
+      scoped_refptr<SingleThreadTaskRunner> runner);
+#endif
 };
 
 }  // namespace base

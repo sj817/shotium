@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>shotium in WebAssembly</title>
+<style>
+  :root { color-scheme: light; --ink: #1f2540; --muted: #5d647f; --line: #d9dceb; --accent: #3d5afe; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.5 system-ui, sans-serif; color: var(--ink); background: #f5f6fb; }
+  header { padding: 20px 28px 12px; }
+  h1 { margin: 0; font-size: 20px; }
+  header p { margin: 4px 0 0; color: var(--muted); }
+  main { display: grid; grid-template-columns: minmax(320px, 1fr) minmax(320px, 1fr); gap: 20px; padding: 8px 28px 28px; }
+  @media (max-width: 860px) { main { grid-template-columns: 1fr; } }
+  section { min-width: 0; }
+  label { display: block; margin: 14px 0 6px; font-weight: 600; }
+  textarea { width: 100%; height: 340px; padding: 12px; border: 1px solid var(--line); border-radius: 8px;
+             font: 13px/1.5 ui-monospace, Consolas, monospace; resize: vertical; background: #fff; }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 12px; }
+  input[type="number"] { width: 84px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; }
+  button { padding: 8px 16px; border: 1px solid var(--line); border-radius: 6px; background: #fff; font: inherit; cursor: pointer; }
+  button.primary { border-color: var(--accent); background: var(--accent); color: #fff; }
+  button:disabled { opacity: .5; cursor: default; }
+  #status { margin-top: 12px; color: var(--muted); min-height: 1.5em; }
+  #fonts { margin: 6px 0 0; color: var(--muted); }
+  #result { max-width: 100%; border: 1px solid var(--line); border-radius: 8px; background:
+            repeating-conic-gradient(#eceef6 0% 25%, #fff 0% 50%) 50% / 16px 16px; }
+  #missing { color: #b3402a; }
+</style>
+</head>
+<body>
+<header>
+  <h1>shotium in WebAssembly</h1>
+  <p>Blink lays the document out and Skia draws it, in a Worker in this tab. Nothing is sent anywhere.</p>
+</header>
+<main>
+  <section>
+    <label for="fontFiles">Fonts</label>
+    <div class="row">
+      <input id="fontFiles" type="file" accept=".ttf,.otf,.ttc,.woff,.woff2" multiple>
+      <button id="localFonts" type="button">Use this computer's fonts</button>
+    </div>
+    <p id="fonts">None yet. The first one is the default.</p>
+
+    <label for="html">Document</label>
+    <textarea id="html" spellcheck="false"></textarea>
+    <div class="row">
+      <span>Viewport</span>
+      <input id="width" type="number" value="520" min="1" max="4096" aria-label="Width">
+      <span>×</span>
+      <input id="height" type="number" value="260" min="1" max="4096" aria-label="Height">
+      <button id="render" class="primary" type="button" disabled>Render</button>
+    </div>
+    <div id="status" role="status"></div>
+  </section>
+  <section>
+    <label>Image</label>
+    <div id="output"></div>
+    <div id="missing"></div>
+  </section>
+</main>
+<script type="module">
+import {createPool, localFonts} from '../index.mjs';
+const $ = (id) => document.getElementById(id);
+$('html').value = `<style>
+  body { margin: 0; font-family: sans-serif; background: #f4f1ea; }
+  .card { margin: 24px; padding: 20px 24px; border-radius: 12px; background: #fff;
+          box-shadow: 0 6px 20px rgba(41, 49, 81, .18); }
+  h1 { margin: 0 0 8px; font-size: 28px; color: #293151; }
+  p { margin: 0; font-size: 16px; line-height: 1.6; color: #444; }
+  .bar { margin-top: 14px; height: 10px; border-radius: 5px;
+         background: linear-gradient(90deg, #f6aa77, #f99282, #7aa2f7); }
+</style>
+<div class="card">
+  <h1>Hello from WebAssembly</h1>
+  <p>Blink lays this out and Skia draws it. 中文也可以。</p>
+  <div class="bar"></div>
+</div>`;
+
+// One engine in a Worker. Its fonts are given when it starts, so another
+// choice of fonts is another engine.
+let pool;
+let fonts = [];
+let lastUrl;
+
+function status(text) { $('status').textContent = text; }
+
+async function start() {
+  $('render').disabled = true;
+  status('Starting the engine…');
+  const started = performance.now();
+  await pool?.close();
+  pool = await createPool({size: 1, fonts});
+  status(`Engine ready in ${(performance.now() - started).toFixed(0)} ms.`);
+  $('render').disabled = !fonts.length;
+}
+
+// Shows what went wrong instead of leaving the page waiting.
+const reporting = (work) => async (event) => {
+  try {
+    await work(event);
+  } catch (error) {
+    status(`Error: ${error.message}`);
+    $('render').disabled = !fonts.length;
+  }
+};
+
+$('fontFiles').addEventListener('change', reporting(async (event) => {
+  const files = [...event.target.files];
+  fonts = await Promise.all(files.map((file) => file.arrayBuffer()));
+  $('fonts').textContent = files.map((file) => file.name).join(', ');
+  await start();
+}));
+
+$('localFonts').addEventListener('click', reporting(async () => {
+  fonts = await localFonts();
+  $('fonts').textContent = `${fonts.length} installed fonts; the ones a document uses are loaded.`;
+  await start();
+}));
+
+$('render').addEventListener('click', reporting(async () => {
+  $('render').disabled = true;
+  status('Rendering…');
+  const started = performance.now();
+  const {image, missing, missingFonts} = await pool.render($('html').value, {
+    viewport: {width: Number($('width').value), height: Number($('height').value)}, file: location.href,
+  });
+  if (lastUrl) URL.revokeObjectURL(lastUrl);
+  lastUrl = URL.createObjectURL(new Blob([image], {type: 'image/png'}));
+  // Made on the first image, so the page never holds one with no source.
+  const element = $('result') ?? Object.assign(document.createElement('img'),
+      {id: 'result', alt: 'The rendered document'});
+  element.src = lastUrl;
+  $('output').replaceChildren(element);
+  const lacking = [...missing, ...missingFonts];
+  $('missing').textContent = lacking.length ? `Not found: ${lacking.join(', ')}` : '';
+  status(`Rendered in ${(performance.now() - started).toFixed(0)} ms, ${image.byteLength.toLocaleString()} bytes.`);
+  $('render').disabled = false;
+}));
+
+status('Choose fonts to start.');
+</script>
+</body>
+</html>

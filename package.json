@@ -23,6 +23,7 @@
     "scripts:test": "pnpm -C scripts test",
 
     "build:engine": "pnpm -C scripts exec tsx build/engine.ts",
+    "build:wasm": "pnpm -C scripts exec tsx build/wasm.ts",
     "build:errors": "pnpm -C scripts exec tsx build/errors.ts",
     "build:shards": "pnpm -C scripts exec tsx build/shards.ts",
     "build:node-sdk": "pnpm -C scripts exec tsx build/node-sdk.ts",
@@ -45,6 +46,9 @@
     "verify:fonts": "pnpm -C scripts exec tsx verify/fonts.ts",
     "verify:ffi": "pnpm -C scripts exec tsx verify/ffi.ts",
     "verify:delivery": "pnpm -C scripts exec tsx verify/delivery.ts",
+    "verify:wasm-browser": "pnpm -C scripts exec tsx verify/wasm-browser.ts",
+    "verify:wasm": "pnpm -C scripts exec tsx verify/wasm.ts",
+    "verify:wasm-package": "pnpm -C scripts exec tsx verify/wasm-package.ts",
     "render": "pnpm -C scripts exec tsx verify/render-regression.ts",
     "accept": "pnpm -C scripts exec tsx verify/accept.ts",
     "pixel-diff": "pnpm -C scripts exec tsx verify/pixel-diff.ts",
@@ -66,6 +70,7 @@
     "perf:node-entry": "pnpm -C scripts exec tsx perf/node-entry.ts",
 
     "package:platform": "pnpm -C scripts exec tsx package/platform.ts",
+    "package:wasm": "pnpm -C scripts exec tsx package/wasm.ts",
     "package:legacy": "pnpm -C scripts exec tsx package/legacy.ts",
     "package:cli": "pnpm -C scripts exec tsx package/cli.ts",
     "package:node": "pnpm -C scripts exec tsx package/node.ts",

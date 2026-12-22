@@ -1094,6 +1094,11 @@ component("net") {
     ]
   }
 
+  if (is_wasm) {
+    # No platform MIME database: the built-in table is the whole answer.
+    sources += [ "base/platform_mime_util_fuchsia.cc" ]
+  }
+
   if (is_linux) {
     sources += [
       "base/address_map_cache_linux.cc",

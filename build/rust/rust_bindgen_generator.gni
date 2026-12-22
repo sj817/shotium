@@ -215,6 +215,20 @@ template("rust_bindgen_generator") {
       ]
     }
 
+    if (is_wasm) {
+      # emcc implies its target and its sysroot, so the cflags name neither,
+      # and libclang would otherwise parse for the host: its type sizes and
+      # layouts in place of wasm32's, its headers, and its refusal of
+      # -msimd128. filter_clang_args.py drops the -msse flags emcc alone
+      # understands. The sysroot is build/toolchain/wasm's default SDK.
+      args += [
+        "--target=wasm32-unknown-emscripten",
+        "--sysroot=" + rebase_path(
+                "//third_party/emsdk/upstream/emscripten/cache/sysroot",
+                root_build_dir),
+      ]
+    }
+
     args += [
       "{{defines}}",
       "{{include_dirs}}",

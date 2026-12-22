@@ -132,7 +132,9 @@ use_chromium_rust_toolchain = rust_sysroot_absolute == ""
 rustc_nightly_capability = use_chromium_rust_toolchain || build_with_chromium
 
 # Platform support for the Rust toolchain.
-chromium_toolchain_supports_platform = !is_wasm
+# Upstream ships no prebuilt standard library for WebAssembly. Shot builds
+# the library from the bundled sources, as every other target here does.
+chromium_toolchain_supports_platform = !is_wasm || is_shot_build
 custom_toolchain_supports_platform = true
 
 # Not all target triples (GN toolchains) are supported by the Rust compiler.
@@ -348,6 +350,8 @@ if (is_linux || is_chromeos) {
   } else {
     assert(false, "Architecture not supported")
   }
+} else if (is_wasm) {
+  rust_abi_target = "wasm32-unknown-emscripten"
 }
 
 if (toolchain_has_rust) {
@@ -391,6 +395,8 @@ if (current_cpu == "x86") {
   rust_target_arch = "riscv64"
 } else if (current_cpu == "loong64") {
   rust_target_arch = "loongarch64"
+} else if (current_cpu == "wasm") {
+  rust_target_arch = "wasm32"
 }
 
 assert(!toolchain_has_rust || rust_target_arch != "")

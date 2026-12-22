@@ -753,6 +753,22 @@ config("compiler") {
       "LLD_REPORT_UNDEFINED=1",
     ]
 
+    if (is_shot_build) {
+      # WebAssembly SIMD, with SSE2 intrinsics lowered onto it. Skia keys its
+      # vector paths on __SSE2__ alone, so it rasters through the SSE2 code a
+      # native x64 engine runs -- which its AVX2 code is built to match,
+      # SK_RASTER_PIPELINE_MATCH_SSE2 in skia/BUILD.gn -- instead of a scalar
+      # pipeline that has no 8-bit stages at all, rounds differently and is
+      # several times slower. Every engine the module targets has SIMD.
+      cflags += [
+        "-msimd128",
+        "-msse2",
+      ]
+
+      # The Rust half -- Fontations, the PNG decoder -- vectorises too.
+      rustflags += [ "-Ctarget-feature=+simd128" ]
+    }
+
     if (is_official_build) {
       cflags += [ "-flto=full" ]
       ldflags += [ "-flto=full" ]

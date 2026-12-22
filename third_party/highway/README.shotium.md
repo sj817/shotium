@@ -2,7 +2,7 @@
 
 `src/` holds the files of `https://chromium.googlesource.com/external/github.com/google/highway` at
 `2607d3b5b0113992fe84d3848859eae13b3b52c1` that at least one of the eight engine builds reads
-(34 files). It was a gclient DEPS checkout until shotium 0.12.4 and is
+(35 files). It was a gclient DEPS checkout until shotium 0.12.4 and is
 now maintained directly in this repository; there is no DEPS entry, gitlink
 or patch to replay.
 

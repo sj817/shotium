@@ -89,6 +89,12 @@ if (is_ios) {
 if (is_linux) {
   _target_platform = "linux"
 }
+if (is_wasm) {
+  # Without a platform grit evaluates <if> for the host it runs on, so a
+  # Windows host would pack Windows resources into a WebAssembly engine. The
+  # engine uses the same theme and stylesheets as Linux.
+  _target_platform = "linux"
+}
 if (is_chromeos) {
   _target_platform = "chromeos"
 }
